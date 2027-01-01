@@ -178,3 +178,14 @@ CREATE TABLE IF NOT EXISTS ogrenci_cevaplari (
   zaman_ms INTEGER NOT NULL,
   PRIMARY KEY (token_hash, soru_id)
 );
+
+-- Online sınav delil kayıtları: her olay kendi satırında (kopyalar birbirini ezmez)
+CREATE TABLE IF NOT EXISTS kiosk_delil_loglari (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sinav_id TEXT,
+  zaman_ms INTEGER NOT NULL,
+  kayit_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kiosk_delil_sinav
+  ON kiosk_delil_loglari (sinav_id, id);

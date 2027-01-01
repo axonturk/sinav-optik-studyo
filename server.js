@@ -1804,7 +1804,8 @@ function istekIsleyici(req, res) {
           return gonderJson(res, 403, { hata: 'Oturumunuz aktif sınav tanımıyla eşleşmiyor.' });
         }
         if (oturum.bitti) {
-          return gonderJson(res, 409, { hata: 'Bu sınav oturumu zaten teslim edilmiş.' });
+          // Önceki deneme kaydetti ama yanıt öğrenciye ulaşmadıysa: aynı fiş yeniden gösterilir
+          return gonderJson(res, 409, Object.assign({ hata: 'Bu sınav oturumu zaten teslim edilmiş.', zatenTeslim: true }, oturum.sonuc || {}, { bitti: true }));
         }
 
         if (Number(govde && govde.ihlalSayisi) > 0) {

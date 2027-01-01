@@ -370,6 +370,8 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
 
     try {
       const sayfa = await tarayici.newPage();
+      // Öğrenci ekranı sunucu yoğunken (503) kendiliğinden tekrar dener; testte bekleme süreleri kısaltılır
+      await sayfa.evaluateOnNewDocument(() => { window.__istekIsrarBeklemeCarpani = 0.005; });
       await sayfa.setViewport({ width: 1440, height: 950 });
       const sayfaHatalari = [];
       sayfa.on('pageerror', (e) => sayfaHatalari.push(e.message));
