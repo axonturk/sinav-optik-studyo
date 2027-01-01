@@ -7370,8 +7370,24 @@
     return /\bSEB\/\d/i.test(String(kullaniciAraci || ''));
   }
   /* Öğrencinin ihlal kaydına bir ihlal işler; sınır dolunca kilitler (kilitli oturum cevap kabul etmez) */
+  /* Telefonda tek bir çıkış (Ana Ekran, bildirim, arama) aynı anda odak kaybı + uygulamadan çıkış + tam ekran çıkışı
+     (+ bazen ekran bölme) üretir. Bu "ayrılış" olayları, grubun ilk olayından itibaren 3 sn içinde gelirse TEK ihlal sayılır.
+     Pencere kaymaz (ilk olaydan ölçülür): art arda olaylar sonsuza dek birleştirilemez. */
+  const AYRILIS_IHLAL_TURLERI = Object.freeze(['IHLAL_SEKME_UYGULAMA', 'IHLAL_ODAK_KAYBI', 'IHLAL_TAM_EKRAN_CIKIS', 'IHLAL_EKRAN_BOLME']);
+  const AYRILIS_BIRLESTIRME_MS = 3000;
+  function ayrilisIhlaliMi(olayTuru) { return AYRILIS_IHLAL_TURLERI.includes(String(olayTuru || '')); }
+  function ayrilisIhlaliBirlesirMi(sonGrupMs, olayTuru, simdiMs = Date.now()) {
+    const son = Number(sonGrupMs) || 0;
+    const fark = Number(simdiMs) - son;
+    return ayrilisIhlaliMi(olayTuru) && son > 0 && fark >= 0 && fark < AYRILIS_BIRLESTIRME_MS;
+  }
   function isleSinavIhlali(kayit, olayTuru, simdiMs = Date.now(), maksIhlal = 0) {
     const k = kayit && typeof kayit === 'object' ? kayit : {};
+    if (ayrilisIhlaliBirlesirMi(k.sonAyrilisGrupMs, olayTuru, simdiMs)) {
+      k.birlesenAyrilisOlayi = (Number(k.birlesenAyrilisOlayi) || 0) + 1;
+      return k;
+    }
+    if (ayrilisIhlaliMi(olayTuru)) k.sonAyrilisGrupMs = simdiMs;
     k.ihlalSayisi = Math.max(0, Number(k.ihlalSayisi) || 0) + 1;
     k.ihlaller = (Array.isArray(k.ihlaller) ? k.ihlaller : []).concat([{ zamanMs: simdiMs, tur: String(olayTuru || 'IHLAL').slice(0, 40) }]).slice(-60);
     if (Number(maksIhlal) > 0 && k.ihlalSayisi >= Number(maksIhlal)) k.kilitli = true;
@@ -11679,6 +11695,10 @@
     isleSinavNabzi,
     isleSinavKopmasi,
     esitleIstemciIhlalSayisi,
+    AYRILIS_IHLAL_TURLERI,
+    AYRILIS_BIRLESTIRME_MS,
+    ayrilisIhlaliMi,
+    ayrilisIhlaliBirlesirMi,
     belirleTeslimSebebi,
     uretSinavKimlikKodu,
     kanonikNoktalariKaynagaCevir,
