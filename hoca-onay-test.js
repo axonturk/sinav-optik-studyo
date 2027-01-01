@@ -470,7 +470,8 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
     `UI Kiosk: Sınav esnasında canlı geri sayım sayacı (${geriSayimBilgi.sureMetin}) ve ilerleme çubuğu (${geriSayimBilgi.barGenislik}) aktif çalışıyor`
   );
 
-  // 1. soruyu cevapla ve kilitle -> CEVAP_KILITLENDI logu oluşmalı
+  // 1. soruyu cevapla ve kilitle -> CEVAP_KILITLENDI logu oluşmalı (boş kaydetme artık ilk basışta onay ister)
+  await sayfa.click('input[name="kiosk-secim"]');
   await sayfa.click('#btn-kiosk-cevap-kilitle');
   await new Promise((r) => setTimeout(r, 150));
 
@@ -506,11 +507,12 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
 
   const bitisMetni = (await sayfa.$eval('#kiosk-soru-icerik', (el) => el.textContent)).replace(/\s+/g, ' ').trim();
   kontrol(
-    bitisMetni.includes('Sekme İhlali Sınırı Aşıldı') && bitisMetni.includes('Sekme İhlali: 3'),
+    bitisMetni.includes('ihlal sınırı aşıldığı için sonlandırıldı') && bitisMetni.includes('İhlal: 3'),
     'UI Kiosk: İhlal sınırı dolduğunda sınav otomatik olarak sonlandırıldı'
   );
 
-  // Kiosk'tan çık ve Öğretmen Delil Log Panelini kontrol et
+  // Kiosk'tan çık ve Öğretmen Delil Log Panelini kontrol et (teslim fişinden önce "Çıkış yap")
+  if (await sayfa.$('#btn-kiosk-bitis-cikis')) { await sayfa.click('#btn-kiosk-bitis-cikis'); await new Promise((r) => setTimeout(r, 150)); }
   await sayfa.click('#btn-kiosk-cikis');
   await new Promise((r) => setTimeout(r, 200));
 
@@ -532,7 +534,7 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
       delilPanelBilgi.canliMetin.includes('CihazID(Donanımİmzası):HW-') &&
       delilPanelBilgi.canliMetin.includes('#ISPAT-') &&
       delilPanelBilgi.oturumTablo.includes('Delil İndir'),
-    'UI Delil Log Paneli: IP adresi, Donanım Parmak İzi (HW-ID), #ISPAT mührü, KURALLAR_ONAYLANDI ve tüm ihlaller listelendi'
+    'UI Delil Log Paneli: IP adresi, Donanım Parmak İzi (HW-ID), #ISPAT mührü, KURALLAR_ONAYLANDI ve tüm ihlaller listelendi' + (process.env.AYRINTI ? ' :: ' + ['KURALLAR_ONAYLANDI','OTURUM_BASLADI','CEVAP_KILITLENDI','IHLAL_KOPYALA_SAG_TIK','IHLAL_EKRAN_BOLME','OTURUM_BITTI','IP:','CihazID(Donanımİmzası):HW-','#ISPAT-'].filter((k) => !delilPanelBilgi.canliMetin.includes(k)).join(',') + ' delil=' + delilPanelBilgi.oturumTablo.includes('Delil İndir') : '')
   );
 
   // 6. Seçmeli Bologna ÖÇ Sistemi: ÖÇ Kayıtlı Değilken Önce ÖÇ Kaydı İsteme + Madde Madde Giriş + Sayfa Başı & Soru Sonu Görünümü Testi

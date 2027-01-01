@@ -6956,6 +6956,23 @@
     ayarlaRozet('kr-eslesme', k.eslesmeOk, 'Şifre tekrarı eşleşiyor');
   }
 
+  function kioskAlaniGoster(acik) {
+    const alan = document.getElementById('kiosk-sinav-alani');
+    if (alan) alan.style.display = acik ? 'block' : 'none';
+    document.body.classList.toggle('ogrenci-modu', Boolean(acik));
+    if (acik) window.scrollTo(0, 0);
+  }
+
+  /* Bu cihazda teslim edilmiş sınavlar (ogrNo|sinavId): liste sunucudan yenilense de "Tamamlandı" kalır, "Sınava Başla" gizlenir */
+  const kioskTamamlananlar = new Map();
+  function kioskTamamlandiIsaretle(ogrNo, sinavId, bilgi = {}) {
+    if (!ogrNo || !sinavId) return;
+    kioskTamamlananlar.set(`${ogrNo}|${sinavId}`, Object.assign({}, kioskTamamlananlar.get(`${ogrNo}|${sinavId}`) || {}, bilgi));
+  }
+  function kioskTamamlanmaBilgisi(ogrNo, sinavId) {
+    return kioskTamamlananlar.get(`${ogrNo}|${sinavId}`) || null;
+  }
+
   function guncelleKioskOgrenciSinavListesiUI() {
     const ogrNoEl = document.getElementById('kiosk-ogr-no');
     const adSoyadEl = document.getElementById('kiosk-ad-soyad');
@@ -7011,12 +7028,15 @@
         const seciliMi = varsayilanSecili && varsayilanSecili.sinavId === s.sinavId;
 
         let durumRozetHtml = `<span class="rozet ${aktifMi ? 'rozet-yesil' : 'rozet-sari'}">${aktifMi ? '🟢 Aktif — Sınava Girilebilir' : '⏳ Planlandı'}</span>`;
-        if (tamamlananOturum) {
+        const yerelTamam = kioskTamamlanmaBilgisi(ogrNo, s.sinavId);
+        if (yerelTamam) {
+          durumRozetHtml = `<span class="rozet rozet-mavi">✅ Teslim edildi${yerelTamam.puan !== undefined ? ` (Puan: ${C.kacisHTML(yerelTamam.puan)})` : ''}</span>`;
+        } else if (tamamlananOturum) {
           durumRozetHtml = `<span class="rozet rozet-mavi">✅ Tamamlandı (Puan: ${tamamlananOturum.puan})</span>`;
         }
 
         return `
-          <label style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; padding:0.6rem 0.75rem; background:#ffffff; border:${seciliMi ? '2px solid var(--birincil)' : '1px solid var(--kenar)'}; border-radius:7px; cursor:pointer;">
+          <label style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.6rem; padding:0.6rem 0.75rem; background:#ffffff; border:${seciliMi ? '2px solid var(--birincil)' : '1px solid var(--kenar)'}; border-radius:7px; cursor:pointer;">
             <div style="display:flex; align-items:flex-start; gap:0.55rem;">
               <input type="radio" name="kiosk-secili-sinav" value="${C.kacisHTML(s.sinavId)}" ${seciliMi ? 'checked' : ''} style="width:17px; height:17px; margin-top:3px; accent-color:var(--birincil); flex-shrink:0;" />
               <div>
@@ -7037,6 +7057,14 @@
       .join('');
 
     if (varsayilanSecili) {
+      // Seçili sınav bu cihazda teslim edildiyse kurallar ve "Sınava Başla" gizlenir
+      const seciliTamam = Boolean(kioskTamamlanmaBilgisi(ogrNo, varsayilanSecili.sinavId));
+      const kuralKutu = document.getElementById('kiosk-uyari-ve-onay-kutusu');
+      const baslaBtn = document.getElementById('btn-kiosk-oturum-baslat');
+      if (kuralKutu) kuralKutu.hidden = seciliTamam;
+      if (baslaBtn) baslaBtn.hidden = seciliTamam;
+      const tamEkranMadde = document.getElementById('kiosk-kural-tam-ekran');
+      if (tamEkranMadde) tamEkranMadde.hidden = varsayilanSecili.tamEkranZorunlu === false;
       const kalanSureRozet = document.getElementById('kiosk-kalan-sure');
       if (kalanSureRozet && !durum.kioskOturum) {
         kalanSureRozet.textContent = `${String(varsayilanSecili.sureDk || 40).padStart(2, '0')}:00`;
@@ -7169,15 +7197,27 @@
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       try {
         const girilenSalonKodu = ((document.getElementById('kiosk-salon-kodu') && document.getElementById('kiosk-salon-kodu').value) || '').trim();
-        const yanit = await fetch('/api/ogrenci-oturum-baslat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ogrNo, adSoyad, ...(girilenSalonKodu ? { erisimKodu: girilenSalonKodu } : {}), ...(durum.kioskGirisToken ? { girisToken: durum.kioskGirisToken } : {}) })
-        });
+        const baslaBtn = document.getElementById('btn-kiosk-oturum-baslat');
+        const baslaMetin = baslaBtn ? baslaBtn.textContent : '';
+        if (baslaBtn) { baslaBtn.disabled = true; baslaBtn.textContent = 'Başlatılıyor…'; }
+        let yanit;
+        try {
+          yanit = await fetch('/api/ogrenci-oturum-baslat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ogrNo, adSoyad, ...(girilenSalonKodu ? { erisimKodu: girilenSalonKodu } : {}), ...(durum.kioskGirisToken ? { girisToken: durum.kioskGirisToken } : {}) })
+          });
+        } finally {
+          if (baslaBtn) { baslaBtn.disabled = false; baslaBtn.textContent = baslaMetin; }
+        }
         let veri = null;
         try {
           veri = await yanit.json();
         } catch (_) {}
+        if (yanit.status === 409 && onl.sinavId) {
+          kioskTamamlandiIsaretle(ogrNo, onl.sinavId);
+          guncelleKioskOgrenciSinavListesiUI();
+        }
 
         if (!yanit.ok || !veri || !veri.token) {
           sessionStorage.removeItem('kiosk_token');
@@ -7201,6 +7241,7 @@
         }
         if (veri.maksIhlal !== undefined) onl.__sunucuMaksIhlal = Number(veri.maksIhlal) || 0;
         if (veri.tamEkranZorunlu !== undefined) onl.__sunucuTamEkran = Boolean(veri.tamEkranZorunlu);
+        onl.__sunucuIhlalSayisi = Math.max(0, Number(veri.ihlalSayisi) || 0);
         onl.__devamKilitli = veri.mevcutOturumDevam && Array.isArray(veri.kilitliSoruIdleri) ? veri.kilitliSoruIdleri.map(String) : null;
       } catch (_) {
         sessionStorage.removeItem('kiosk_token');
@@ -7238,6 +7279,8 @@
     delete onl.__sunucuBitisMs;
     const pencereKapanisMs = Number(onl.__pencereKapanisMs) || 0;
     delete onl.__pencereKapanisMs;
+    const __ihlalBaslangic = onl.__sunucuIhlalSayisi;
+    delete onl.__sunucuIhlalSayisi;
 
     durum.kioskOturum = {
       ogrNo,
@@ -7247,7 +7290,7 @@
       sorular: kisiyeOzelSorular,
       aktifSoruIdx: 0,
       cevaplar: [],
-      ihlalSayisi: 0,
+      ihlalSayisi: Math.max(0, Number(__ihlalBaslangic) || 0),
       maksIhlal: etkinMaksIhlal,
       toplamSn,
       kalanSn: Math.max(0, Math.ceil((bitisMs - Date.now()) / 1000)),
@@ -7280,6 +7323,7 @@
     document.body.classList.add('kiosk-aktif');
     document.getElementById('kiosk-giris-formu').style.display = 'none';
     document.getElementById('kiosk-soru-sahne').style.display = 'block';
+    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
     document.getElementById('btn-kiosk-cevap-kilitle').style.display = 'block';
     const uyariKutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
     if (uyariKutu) {
@@ -7393,7 +7437,7 @@
 
     const sakinEtiket = document.getElementById('kiosk-sakin-sure-etiket');
     if (sakinEtiket) {
-      sakinEtiket.textContent = kalan > 300 ? `Kalan: ${Math.ceil(kalan / 60)} dk ·` : 'Kalan Süre:';
+      sakinEtiket.textContent = 'Kalan Süre:';
     }
 
     const soruSureEl = document.getElementById('kiosk-soru-kalan-sure');
@@ -7680,7 +7724,15 @@
     }
     const s = ot.sorular[ot.aktifSoruIdx];
     document.getElementById('kiosk-soru-sayac').textContent = `Soru ${ot.aktifSoruIdx + 1} / ${ot.sorular.length}`;
-    document.getElementById('kiosk-ihlal-sayac').textContent = `Sekme İhlali: ${ot.ihlalSayisi}`;
+    guncelleKioskIhlalSayaci();
+    const kilitBtn = document.getElementById('btn-kiosk-cevap-kilitle');
+    if (kilitBtn) {
+      delete kilitBtn.dataset.bosOnay;
+      kilitBtn.classList.remove('btn-tehlike');
+      kilitBtn.textContent = ot.aktifSoruIdx === ot.sorular.length - 1 ? 'Yanıtı Kaydet ve Sınavı Teslim Et' : 'Yanıtı Kaydet ve Sonraki Soruya Geç';
+    }
+    const zirhRozet = document.getElementById('kiosk-zirh-durum-rozet');
+    if (zirhRozet) zirhRozet.textContent = ot.tamEkranZorunlu ? 'Tam Ekran Koruması Aktif' : 'Sınav Koruması Aktif';
 
     ekleKioskDelilLog(
       'SORU_GORUNTULENDI',
@@ -7832,20 +7884,39 @@
 
       if (icerik) {
         const zincirKisa = bitisLog && bitisLog.olayHash ? bitisLog.olayHash.slice(0, 16) : 'MUHUR';
+        const ihlalleBitti = /ihlal/i.test(String(bitisDurumu || ''));
+        const tur = ihlalleBitti ? 'ihlal' : (sureBittiOtomatik ? 'sure' : 'normal');
+        const baslik = ihlalleBitti
+          ? '⛔ Sınavın ihlal sınırı aşıldığı için sonlandırıldı'
+          : (sureBittiOtomatik ? '⏰ Süre doldu — cevapların teslim edildi' : '✅ Sınavın teslim edildi');
+        const aciklama = ihlalleBitti
+          ? 'O ana kadar kaydettiğin cevaplar teslim edildi. İhlal kayıtları öğretmenine iletildi.'
+          : 'Cevapların sunucuya kaydedildi. Sonucun, öğretmenin açıkladığında "Sonuçlarım"da görünür.';
         icerik.innerHTML = `
-          <div style="text-align:center; padding:1rem;">
-            <h3 style="color:var(--basari); margin-bottom:0.4rem;">✅ Sınavınız Güvenle Tamamlandı (${C.kacisHTML(bitisDurumu)})</h3>
+          <div class="kiosk-bitis-kart tur-${tur}" id="kiosk-bitis-kart">
+            <h3>${baslik}</h3>
+            <p style="margin:0 0 0.5rem; color:var(--metin-ikincil);">${aciklama}</p>
             <p>Öğrenci: <strong>${C.kacisHTML(ot.adSoyad)} (${C.kacisHTML(ot.ogrNo)})</strong></p>
-            <p style="margin-top:0.35rem;">Doğru: <strong>${yetkiliDogru} / ${ot.sorular.length}</strong> · Puan: <strong>${yetkiliPuan}</strong> · Sekme İhlali: <strong>${ot.ihlalSayisi}</strong></p>
-            <div style="margin-top:0.5rem; font-family:var(--font-mono); font-size:0.78rem; padding:6px 10px; border:1px dashed var(--basari); border-radius:6px; display:inline-block;">
-              🛡️ Mühürlü Teslim Fişi: <strong>${C.kacisHTML(yetkiliFisKodu)}</strong> · Zincir SHA-256: <strong>#${C.kacisHTML(zincirKisa)}</strong>
+            <p style="margin-top:0.35rem;">Doğru: <strong>${yetkiliDogru} / ${ot.sorular.length}</strong> · Puan: <strong>${yetkiliPuan}</strong> · İhlal: <strong>${ot.ihlalSayisi}</strong></p>
+            <div class="kiosk-bitis-fis">
+              🛡️ Teslim Fişi: <strong>${C.kacisHTML(yetkiliFisKodu)}</strong> · Zincir: <strong>#${C.kacisHTML(zincirKisa)}</strong>
             </div>
+            <p style="margin:0.8rem 0 0.4rem; font-size:var(--yazi-sm); color:var(--metin-ikincil);">Teslim fişi kodunu not al. Bu cihazı başkası kullanacaksa çıkış yap.</p>
+            <button type="button" class="btn btn-birincil" id="btn-kiosk-bitis-cikis" style="min-width:180px;">Çıkış yap</button>
           </div>
         `;
       }
+      kioskTamamlandiIsaretle(ot.ogrNo, oturumKaydi.sinavId, { puan: yetkiliPuan, fis: yetkiliFisKodu });
+      // Ortak cihaz gizliliği: sayfa yenilenir/yeniden açılırsa önceki öğrencinin oturumu geri gelmez
+      try { sessionStorage.removeItem('KIOSK_OGR_GIRIS_V1'); } catch (_) {}
+      durum.kioskGirisToken = '';
+      ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel', 'kiosk-ihlal-uyari-kutusu', 'kiosk-cevrimdisi-serit'].forEach((id) => {
+        const el = document.getElementById(id); if (el) el.style.display = 'none';
+      });
+      window.scrollTo(0, 0);
 
       sessionStorage.removeItem('kiosk_token');
-      document.getElementById('kiosk-giris-formu').style.display = 'block';
+      document.getElementById('kiosk-giris-formu').style.display = 'none';
       document.body.classList.remove('kiosk-aktif');
       durum.kioskOturum = null;
       kaydetAktifKioskOturumYerel();
@@ -8281,6 +8352,8 @@
     if (girisliAd) girisliAd.textContent = `${adSoyad || ''} (${ogrNo})`;
     if (girisli) girisli.hidden = false;
     kioskHesapMesaj('');
+    const hataK = document.getElementById('kiosk-hata-kutu');
+    if (hataK) { hataK.hidden = true; hataK.textContent = ''; }
     if (form) form.classList.add('kiosk-giris-tamam');
     if (typeof guncelleKioskOgrenciSinavListesiUI === 'function') guncelleKioskOgrenciSinavListesiUI();
   }
@@ -8341,7 +8414,23 @@
     } catch (_) { window.alert('Sunucuya ulaşılamadı.'); }
   }
 
+  function sifirlaKioskBitisEkrani() {
+    const sahne = document.getElementById('kiosk-soru-sahne');
+    if (sahne && !durum.kioskOturum) sahne.style.display = 'none';
+    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+    const icerik = document.getElementById('kiosk-soru-icerik');
+    if (icerik && !durum.kioskOturum) icerik.innerHTML = '';
+    const form = document.getElementById('kiosk-giris-formu');
+    if (form) form.style.display = 'block';
+    const hata = document.getElementById('kiosk-hata-kutu');
+    if (hata) { hata.hidden = true; hata.textContent = ''; }
+  }
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-kiosk-bitis-cikis')) { kioskHesapCikis(); window.scrollTo(0, 0); }
+  });
+
   function kioskHesapCikis() {
+    sifirlaKioskBitisEkrani();
     const sonucKutu = document.getElementById('kiosk-sonuclarim');
     if (sonucKutu) { sonucKutu.hidden = true; sonucKutu.innerHTML = ''; }
     const form = document.getElementById('kiosk-giris-formu');
@@ -8372,6 +8461,8 @@
     }
     form.classList.add('kiosk-hesap-modu');
     adimlar.hidden = false;
+    const kodNotu = document.getElementById('kiosk-h-kayit-kod-notu');
+    if (kodNotu) kodNotu.textContent = ayar.epostaHazir ? 'E-postana bir doğrulama kodu göndereceğiz.' : 'Doğrulama kodunu öğretmenin verecek.';
     // Aynı sekmede daha önce giriş yapıldıysa (sayfa yenilendi) giriş durumunu koru
     let kayitli = null;
     try { kayitli = JSON.parse(sessionStorage.getItem('KIOSK_OGR_GIRIS_V1') || 'null'); } catch (_) {}
@@ -8382,6 +8473,14 @@
     const tikla = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('click', fn); };
     const enter = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('keydown', (e) => { if (e.key === 'Enter') fn(); }); };
     const deger = (id) => ((document.getElementById(id) || {}).value || '').trim();
+    // İstek sürerken düğme kilitlenir ve "…" gösterir (çift tıklama / "oldu mu?" belirsizliği olmaz)
+    const bekletDugme = (fn, id, metin) => async () => {
+      const b = document.getElementById(id);
+      if (b && b.disabled) return;
+      const eski = b ? b.textContent : '';
+      if (b) { b.disabled = true; b.textContent = metin; }
+      try { await fn(); } finally { if (b) { b.disabled = false; b.textContent = eski; } }
+    };
 
     const devam = async () => {
       const ogrNo = deger('kiosk-h-ogr-no');
@@ -8389,11 +8488,10 @@
       const r = await kioskHesapApi('durum', { ogrNo });
       if (!r.ok) { kioskHesapMesaj(r.veri.hata || 'Numara doğrulanamadı.'); return; }
       kioskHesap.ogrNo = ogrNo;
-      kioskHesap.adMaske = r.veri.adMaske || '';
-      ['kiosk-h-ad-maske', 'kiosk-h-ad-maske-2'].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = kioskHesap.adMaske; });
       kioskHesapAdimGoster(r.veri.durum === 'aktif' ? 'giris' : 'kayit');
     };
     const giris = async () => {
+      if (!((document.getElementById('kiosk-h-sifre') || {}).value || '')) { kioskHesapMesaj('Şifreni yaz.'); return; }
       const r = await kioskHesapApi('giris', { ogrNo: kioskHesap.ogrNo, sifre: (document.getElementById('kiosk-h-sifre') || {}).value || '' });
       if (!r.ok) { kioskHesapMesaj(r.veri.hata || 'Giriş yapılamadı.'); return; }
       kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken);
@@ -8437,11 +8535,14 @@
       if (!r.ok) { kioskHesapMesaj(r.veri.hata || 'Kod doğrulanamadı.'); return; }
       kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken);
     };
-    tikla('btn-kiosk-h-devam', devam); enter('kiosk-h-ogr-no', devam);
-    tikla('btn-kiosk-h-giris', giris); enter('kiosk-h-sifre', giris);
-    tikla('btn-kiosk-h-kod-gonder', kodGonder);
-    tikla('btn-kiosk-h-unuttum', unuttum);
-    tikla('btn-kiosk-h-onayla', onayla); enter('kiosk-h-kod', onayla);
+    const devamB = bekletDugme(devam, 'btn-kiosk-h-devam', 'Bakılıyor…');
+    const girisB = bekletDugme(giris, 'btn-kiosk-h-giris', 'Giriş yapılıyor…');
+    const onaylaB = bekletDugme(onayla, 'btn-kiosk-h-onayla', 'Doğrulanıyor…');
+    tikla('btn-kiosk-h-devam', devamB); enter('kiosk-h-ogr-no', devamB);
+    tikla('btn-kiosk-h-giris', girisB); enter('kiosk-h-sifre', girisB);
+    tikla('btn-kiosk-h-kod-gonder', bekletDugme(kodGonder, 'btn-kiosk-h-kod-gonder', 'Gönderiliyor…'));
+    tikla('btn-kiosk-h-unuttum', bekletDugme(unuttum, 'btn-kiosk-h-unuttum', 'Gönderiliyor…'));
+    tikla('btn-kiosk-h-onayla', onaylaB); enter('kiosk-h-kod', onaylaB);
     tikla('btn-kiosk-h-geri-1', () => kioskHesapAdimGoster('numara'));
     tikla('btn-kiosk-h-geri-2', () => kioskHesapAdimGoster('numara'));
     tikla('btn-kiosk-h-geri-3', () => kioskHesapAdimGoster(kioskHesap.kodAmac === 'sifirlama' ? 'giris' : 'kayit'));
@@ -8985,7 +9086,15 @@
       izinliAg: al('online-izinli-ag', '')
     };
   }
-  const senkronizeOnlineSinavSunucu = senkronizeEtOnlineSinavSunucu;
+  // Sunucuya sınav tanımı/başlat/durdur istekleri SIRAYLA gider: hızlı "Kaydet → Başlat" tıklamasında
+  // geç kalan eski istek (aktif:false) yeni olanı (aktif:true) ezmesin. Her çağrı o anki tanımın kopyasını yollar.
+  let onlineSenkronSirasi = Promise.resolve();
+  const senkronizeOnlineSinavSunucu = (sinavTanimi) => {
+    let kopya = sinavTanimi;
+    try { kopya = JSON.parse(JSON.stringify(sinavTanimi)); } catch (_) {}
+    onlineSenkronSirasi = onlineSenkronSirasi.catch(() => {}).then(() => senkronizeEtOnlineSinavSunucu(kopya));
+    return onlineSenkronSirasi;
+  };
 
 
   /* ------------------------------------------------------------------------
@@ -9744,13 +9853,14 @@
             maksIhlal: v.maksIhlal !== undefined ? Number(v.maksIhlal) || 0 : durum.onlineSinav.maksIhlal,
             erisimKoduGerekli: Boolean(v.erisimKoduGerekli),
             degisenSalonKodu: Boolean(v.degisenSalonKodu),
+            tamEkranZorunlu: v.tamEkranZorunlu !== undefined ? v.tamEkranZorunlu !== false : durum.onlineSinav.tamEkranZorunlu,
             sebZorunlu: Boolean(v.sebZorunlu)
           });
           if (!durum.onlineSinavListesi.some((s) => s && s.sinavId === v.sinavId)) {
             durum.onlineSinavListesi.unshift(Object.assign({}, durum.onlineSinav));
           } else {
             durum.onlineSinavListesi.forEach((s) => {
-              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, sureDk: Number(v.sureDk) || s.sureDk });
+              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, sureDk: Number(v.sureDk) || s.sureDk, ...(v.tamEkranZorunlu !== undefined ? { tamEkranZorunlu: v.tamEkranZorunlu !== false } : {}), ...(v.maksIhlal !== undefined ? { maksIhlal: Number(v.maksIhlal) || 0 } : {}) });
             });
           }
           guncelleKioskOgrenciSinavListesiUI();
@@ -10576,14 +10686,14 @@
       kurKioskHesapAkisi();
       document.getElementById('modal-hoca-giris').style.display = 'none';
       document.getElementById('ana-icerik-alani').style.display = 'none';
-      document.getElementById('kiosk-sinav-alani').style.display = 'block';
+      kioskAlaniGoster(true);
     };
 
     const gecisYapEgitmenGirisKapisi = () => {
       if (durum.kioskOturum) return; // Aktif sınav devam ederken çıkılamaz
       C.temizleGuvenliInterval('kiosk-sayac');
       document.body.classList.remove('kiosk-aktif');
-      document.getElementById('kiosk-sinav-alani').style.display = 'none';
+      kioskAlaniGoster(false);
       const anaAlani = document.getElementById('ana-icerik-alani');
       const ustNav = document.getElementById('ust-sekme-nav');
       anaAlani.style.display = 'block';
@@ -10618,7 +10728,7 @@
         const anaAlani = document.getElementById('ana-icerik-alani');
         const ustNav = document.getElementById('ust-sekme-nav');
         if (!durum.kioskOturum) {
-          document.getElementById('kiosk-sinav-alani').style.display = 'none';
+          kioskAlaniGoster(false);
           anaAlani.style.display = 'block';
         }
         if (anaAlani) { anaAlani.inert = true; anaAlani.setAttribute('inert', ''); }
@@ -13989,7 +14099,10 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
         const mevcutOturumlar = mevcutIdx >= 0 ? (durum.onlineSinavListesi[mevcutIdx].oturumlar || []) : (durum.onlineSinav.oturumlar || []);
         const kayit = {
           ...form,
-          aktif: mevcutIdx >= 0 ? Boolean(durum.onlineSinavListesi[mevcutIdx].aktif) : Boolean(durum.onlineSinav.aktif),
+          // Yeni tanım, o an açık olan BAŞKA sınavın "aktif" durumunu devralmaz: "Başlat"a basılana kadar kapalıdır
+          aktif: mevcutIdx >= 0
+            ? Boolean(durum.onlineSinavListesi[mevcutIdx].aktif)
+            : Boolean(durum.onlineSinav && durum.onlineSinav.sinavId === form.sinavId && durum.onlineSinav.aktif),
           oturumlar: mevcutOturumlar
         };
         if (mevcutIdx >= 0) durum.onlineSinavListesi[mevcutIdx] = kayit;
@@ -13998,7 +14111,9 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
         const kodInp = document.getElementById('online-sinav-kodu');
         if (kodInp && !kodInp.value.trim()) kodInp.value = kayit.sinavId;
         verileriKaydet();
-        await senkronizeOnlineSinavSunucu(durum.onlineSinav);
+        // Kapalı (başlatılmamış) yeni tanım sunucuya gitmez: sunucudaki açık sınavı durdurmasın.
+        // Açık sınavı düzenlerken değişiklik hemen sunucuya yansır.
+        if (kayit.aktif) await senkronizeOnlineSinavSunucu(durum.onlineSinav);
         guncelleOnlineSinavSekmesiUI();
       });
     }
@@ -14056,7 +14171,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
         guncelleKioskOgrenciSinavListesiUI();
         kurKioskHesapAkisi();
         document.getElementById('ana-icerik-alani').style.display = 'none';
-        document.getElementById('kiosk-sinav-alani').style.display = 'block';
+        kioskAlaniGoster(true);
       });
     }
 
@@ -14180,7 +14295,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       kurKioskHesapAkisi();
       document.getElementById('modal-hoca-giris').style.display = 'none';
       document.getElementById('ana-icerik-alani').style.display = 'none';
-      document.getElementById('kiosk-sinav-alani').style.display = 'block';
+      kioskAlaniGoster(true);
     });
 
     const kioskOgrNoInput = document.getElementById('kiosk-ogr-no');
@@ -14200,7 +14315,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       if (durum.kioskOturum) return;
       C.temizleGuvenliInterval('kiosk-sayac');
       document.body.classList.remove('kiosk-aktif');
-      document.getElementById('kiosk-sinav-alani').style.display = 'none';
+      kioskAlaniGoster(false);
       const anaAlani = document.getElementById('ana-icerik-alani');
       const ustNav = document.getElementById('ust-sekme-nav');
       anaAlani.style.display = 'block';
@@ -14217,6 +14332,17 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     document.getElementById('btn-kiosk-oturum-baslat').addEventListener('click', baslatKioskOgrenciOturumu);
 
+    document.getElementById('kiosk-soru-icerik').addEventListener('change', (e) => {
+      if (!e.target || e.target.name !== 'kiosk-secim') return;
+      const b = document.getElementById('btn-kiosk-cevap-kilitle');
+      const ot = durum.kioskOturum;
+      if (!b || !ot || b.dataset.bosOnay !== '1') return;
+      delete b.dataset.bosOnay;
+      b.classList.remove('btn-tehlike');
+      b.textContent = ot.aktifSoruIdx === ot.sorular.length - 1 ? 'Yanıtı Kaydet ve Sınavı Teslim Et' : 'Yanıtı Kaydet ve Sonraki Soruya Geç';
+      const uyari = document.getElementById('kiosk-ihlal-uyari-kutusu');
+      if (uyari && /seçenek işaretlemedin/.test(uyari.textContent)) { uyari.hidden = true; uyari.style.display = 'none'; }
+    });
     document.getElementById('btn-kiosk-cevap-kilitle').addEventListener('click', async () => {
       const ot = durum.kioskOturum;
       if (!ot) return;
@@ -14229,6 +14355,18 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       } else {
         const secili = document.querySelector('input[name="kiosk-secim"]:checked');
         verilenDeger = secili ? secili.value : null;
+      }
+      if (btnKilitle && !verilenDeger && btnKilitle.dataset.bosOnay !== '1') {
+        btnKilitle.dataset.bosOnay = '1';
+        btnKilitle.classList.add('btn-tehlike');
+        btnKilitle.textContent = 'Boş bırak — yine de geç (geri dönülmez)';
+        const uyari = document.getElementById('kiosk-ihlal-uyari-kutusu');
+        if (uyari) {
+          uyari.textContent = 'Bu soruda bir seçenek işaretlemedin. Geçersen soru boş sayılır ve bu soruya geri dönemezsin. Cevap vermek için bir seçenek işaretle.';
+          uyari.hidden = false;
+          uyari.style.display = 'block';
+        }
+        return;
       }
 
       // HTTP / HTTPS modunda SIFIR İYİMSER İLERLEME: Yanıt önce sunucuya doğrulatılır; 401/403'te token silinir ve girişe dönülür!
@@ -14307,6 +14445,8 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       );
       ot.aktifSoruIdx++;
       kaydetAktifKioskOturumYerel();
+      const uyariK = document.getElementById('kiosk-ihlal-uyari-kutusu');
+      if (uyariK && /seçenek işaretlemedin/.test(uyariK.textContent)) { uyariK.hidden = true; uyariK.style.display = 'none'; }
       gosterKioskAktifSoru();
     });
 
@@ -14439,8 +14579,13 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       if (!ot) return;
       const aktifAlanEl = document.activeElement;
       const metinGirisiMi = aktifAlanEl && (aktifAlanEl.tagName === 'TEXTAREA' || aktifAlanEl.tagName === 'INPUT');
-      const genOran = (window.innerWidth || 1024) / Math.max(1, ot.baslangicGenislik || 1024);
-      const yukOran = (window.innerHeight || 768) / Math.max(1, ot.baslangicYukseklik || 768);
+      // Telefon yan çevrilince (dikey↔yatay) başlangıç ölçüleri de döndürülerek karşılaştırılır: döndürmek ihlal değildir
+      const simdiYatay = (window.innerWidth || 1024) > (window.innerHeight || 768);
+      const basYatay = (ot.baslangicGenislik || 1024) > (ot.baslangicYukseklik || 768);
+      const basG = simdiYatay === basYatay ? (ot.baslangicGenislik || 1024) : (ot.baslangicYukseklik || 768);
+      const basY = simdiYatay === basYatay ? (ot.baslangicYukseklik || 768) : (ot.baslangicGenislik || 1024);
+      const genOran = (window.innerWidth || 1024) / Math.max(1, basG);
+      const yukOran = (window.innerHeight || 768) / Math.max(1, basY);
       if (genOran < 0.68 || (!metinGirisiMi && yukOran < 0.62)) {
         const perdeMesaji = 'Ekran bölme (Split-Screen / Yüzen Pencere) tespit edildi! Devam etmek için sınav penceresini tam boyuta getirin.';
         if (!ot.ekranBolmeDurumunda) {
@@ -15981,7 +16126,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       document.body.classList.add('kiosk-aktif');
       document.getElementById('modal-hoca-giris').style.display = 'none';
       document.getElementById('ana-icerik-alani').style.display = 'none';
-      document.getElementById('kiosk-sinav-alani').style.display = 'block';
+      kioskAlaniGoster(true);
       document.getElementById('kiosk-giris-formu').style.display = 'none';
       document.getElementById('kiosk-soru-sahne').style.display = 'block';
       document.getElementById('btn-kiosk-cevap-kilitle').style.display = 'block';
@@ -16036,7 +16181,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       document.body.classList.add('kiosk-aktif');
       document.getElementById('modal-hoca-giris').style.display = 'none';
       document.getElementById('ana-icerik-alani').style.display = 'none';
-      document.getElementById('kiosk-sinav-alani').style.display = 'block';
+      kioskAlaniGoster(true);
       const btnCikis = document.getElementById('btn-kiosk-cikis');
       if (btnCikis) btnCikis.style.display = 'none';
     } else if (!durum.hocaOturumAcik) {

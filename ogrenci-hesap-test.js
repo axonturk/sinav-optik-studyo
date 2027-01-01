@@ -79,7 +79,7 @@ const YENI_SIFRE = 'Yeni.Sifre2026';
     await s.type('#kiosk-h-ogr-no', OGR.ogrNo);
     await s.click('#btn-kiosk-h-devam');
     await bekle(500);
-    kontrol('İlk girişte bilgi tamamlama adımı gelir ve ad maskeli gösterilir', await gorunur('#kiosk-h-eposta') && (await s.$eval('#kiosk-h-ad-maske-2', (e) => e.textContent)) === 'Zeynep K.');
+    kontrol('İlk girişte bilgi tamamlama adımı gelir; şifreden önce ad (baş harf bile) gösterilmez', await gorunur('#kiosk-h-eposta') && !/Zeynep|Z\./.test(await s.$eval('#kiosk-h-adim-kayit', (e) => e.textContent)));
     await s.type('#kiosk-h-eposta', 'zeynep@ogrenci.edu.tr');
     await s.type('#kiosk-h-telefon', '0532 111 22 33');
     await s.type('#kiosk-h-sifre-1', SIFRE);
