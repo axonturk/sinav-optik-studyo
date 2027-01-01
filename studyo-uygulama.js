@@ -7251,6 +7251,7 @@
         if (veri.maksIhlal !== undefined) onl.__sunucuMaksIhlal = Number(veri.maksIhlal) || 0;
         if (veri.tamEkranZorunlu !== undefined) onl.__sunucuTamEkran = Boolean(veri.tamEkranZorunlu);
         onl.__sunucuIhlalSayisi = Math.max(0, Number(veri.ihlalSayisi) || 0);
+        onl.__uzunKopmaIhlali = Boolean(veri.uzunKopmaIhlali);
         onl.__devamKilitli = veri.mevcutOturumDevam && Array.isArray(veri.kilitliSoruIdleri) ? veri.kilitliSoruIdleri.map(String) : null;
       } catch (_) {
         sessionStorage.removeItem('kiosk_token');
@@ -7341,6 +7342,9 @@
       uyariKutu.style.display = 'none';
     }
     gizleKioskKarantinaPerdesi();
+    // 5 dakikadan uzun ayrılıp dönen öğrenci: sunucu bunu ihlal saydı, nedeni ve kalan hakkı söylenir
+    if (onl.__uzunKopmaIhlali) gosterKioskIhlalUyarisi(kioskIhlalNedeni('IHLAL_UZUN_KOPMA'));
+    delete onl.__uzunKopmaIhlali;
 
     // Tam Ekran & Klavye Kilidi İsteği (Tarayıcı destekliyorsa)
     if (tamEkranZorunlu && document.documentElement && document.documentElement.requestFullscreen) {
@@ -7670,13 +7674,53 @@
     el.textContent = ot.maksIhlal > 0 ? `İhlal: ${ot.ihlalSayisi} / ${ot.maksIhlal}` : `İhlal: ${ot.ihlalSayisi}`;
     el.className = `rozet ${ot.ihlalSayisi === 0 ? 'rozet-yesil' : (ot.maksIhlal > 0 && ot.maksIhlal - ot.ihlalSayisi <= 1 ? 'rozet-kirmizi' : 'rozet-sari')}`;
   }
+  /* Öğrenciye her ihlalde tek sade cümle: ne oldu, kaç hakkı kaldı, sonunda ne olur (teknik delil bilgisi öğretmende kalır) */
+  const KIOSK_IHLAL_NEDENLERI = {
+    IHLAL_SEKME_UYGULAMA: 'sınav ekranından ayrıldın (başka sekme ya da uygulama)',
+    IHLAL_ODAK_KAYBI: 'sınav penceresinden çıktın',
+    IHLAL_COKLU_SEKME: 'sınavı ikinci bir sekmede açtın',
+    IHLAL_TAM_EKRAN_CIKIS: 'tam ekrandan çıktın',
+    IHLAL_EKRAN_BOLME: 'ekranı böldün ya da pencereyi küçülttün',
+    IHLAL_KOPYALA_SAG_TIK: 'kopyalama, yapıştırma ya da sağ tık denedin',
+    IHLAL_NABIZ_KESINTISI: 'sınav bağlantın 1 dakikadan uzun kesildi',
+    IHLAL_UZUN_KOPMA: 'sınavdan 5 dakikadan uzun ayrıldın'
+  };
+  function kioskIhlalNedeni(olayTuru, aciklama = '') {
+    if (/PRINTSCREEN/i.test(String(aciklama))) return 'ekran görüntüsü almaya çalıştın';
+    return KIOSK_IHLAL_NEDENLERI[String(olayTuru || '')] || 'sınav kurallarına aykırı bir işlem yapıldı';
+  }
+  function gosterKioskIhlalUyarisi(neden) {
+    const ot = durum.kioskOturum;
+    const kutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
+    if (!ot || !kutu) return;
+    const n = Number(ot.ihlalSayisi) || 0;
+    const maks = Number(ot.maksIhlal) || 0;
+    const kalan = maks - n;
+    let metin;
+    if (maks <= 0) metin = `⚠️ ${n}. ihlal: ${neden}. Bu kayıt öğretmenine iletildi.`;
+    else if (kalan <= 0) metin = `⛔ ${n}. ihlal: ${neden}. İhlal sınırı doldu; sınavın teslim ediliyor.`;
+    else if (kalan === 1) metin = `⚠️ SON UYARI — ${n}. ihlal: ${neden}. Bir ihlal daha olursa sınavın otomatik biter.`;
+    else metin = `⚠️ ${n}. ihlal: ${neden}. ${kalan} hakkın kaldı; ${maks}. ihlalde sınavın otomatik biter.`;
+    kutu.textContent = metin;
+    const sert = maks > 0 && kalan <= 1;
+    kutu.style.background = sert ? 'var(--tehlike-acik, #fdecec)' : '';
+    kutu.style.color = sert ? 'var(--tehlike, #b42318)' : '';
+    kutu.style.borderColor = sert ? 'var(--tehlike, #b42318)' : '';
+    kutu.style.fontWeight = sert ? '700' : '';
+    kutu.hidden = false;
+    kutu.style.display = 'block';
+  }
   /* Sunucunun saydığı ihlal esastır; sınır dolmuşsa (öğrenci tarayıcıyı kurcalasa bile) sınav biter */
   function isleSunucuIhlalYaniti(v) {
     const ot = durum.kioskOturum;
     if (!v || !ot || ot.teslimOnaylandi) return;
     if (v.maksIhlal !== undefined && Number(v.maksIhlal) > 0) ot.maksIhlal = Number(v.maksIhlal);
-    if (Number(v.ihlalSayisi) > ot.ihlalSayisi) ot.ihlalSayisi = Number(v.ihlalSayisi);
+    const sunucuSayi = Number(v.ihlalSayisi) || 0;
+    const yeniIhlal = sunucuSayi > ot.ihlalSayisi;
+    if (yeniIhlal) ot.ihlalSayisi = sunucuSayi;
     guncelleKioskIhlalSayaci();
+    // Ekranın görmediği, sunucunun saydığı ihlal (bağlantı kesintisi vb.): öğrenci nedenini de görsün
+    if (yeniIhlal && !v.ihlalKilidi) gosterKioskIhlalUyarisi(kioskIhlalNedeni(v.sonIhlalTuru || (v.kesinti ? 'IHLAL_NABIZ_KESINTISI' : '')));
     if ((v.kilitli || v.ihlalKilidi) && !ot.bitirmeSuruyor) bitirKioskOturumu('İhlal Sınırı Aşıldı (sunucu kararı)', { ihlalle: true });
   }
   /* "Buradayım" sinyali: 20 sn'de bir; 1 dakikadan uzun kesinti sunucuda ihlal sayılır */
@@ -14547,16 +14591,8 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
       const logKaydi = ekleKioskDelilLog(olayTuru, aciklama);
 
-      const uyariKutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
-      if (uyariKutu) {
-        const sinirBilgi = ot.maksIhlal > 0 ? `${ot.ihlalSayisi} / ${ot.maksIhlal}` : `${ot.ihlalSayisi}`;
-        uyariKutu.textContent = `🚨 KİOSK GÜVENLİK İHLALİ KAYDEDİLDİ (${sinirBilgi}): ${aciklama} [Delil Mühür: #${(logKaydi && logKaydi.olayHash ? logKaydi.olayHash.slice(0, 10) : 'KAYIT')}]`;
-        if (ot.maksIhlal > 0 && ot.maksIhlal - ot.ihlalSayisi === 1) {
-          uyariKutu.textContent = `⚠️ ${ot.ihlalSayisi}. UYARI: Sınav ekranından ayrıldınız ve bu kayda geçti. Bir ihlal daha olursa sınavınız otomatik olarak sonlandırılacak.`;
-        }
-        uyariKutu.hidden = false;
-        uyariKutu.style.display = 'block';
-      }
+      void logKaydi;
+      gosterKioskIhlalUyarisi(kioskIhlalNedeni(olayTuru, aciklama));
 
       if (perdeAcilsinMi && perdeMesaji) {
         gosterKioskKarantinaPerdesi(perdeMesaji);

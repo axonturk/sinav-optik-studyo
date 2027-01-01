@@ -1645,10 +1645,12 @@ function istekIsleyici(req, res) {
             const mevcutSorular = hazirlaIstemciSorulari(mevcutOt.sorular || sunucuDurumu.aktifSinav.sorular);
             mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
             let devamIhlal = okuSinavIhlalKaydi(mevcutToken);
+            let uzunKopmaIhlali = false;
             if (hesapDogrulandi) {
               const kp = Cekirdek.isleSinavKopmasi(devamIhlal, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
               yazSinavIhlalKaydi(mevcutToken, kp.kayit);
               devamIhlal = kp.kayit;
+              uzunKopmaIhlali = Boolean(kp.uzun);
             }
             return gonderJson(res, 200, {
               token: mevcutToken,
@@ -1661,6 +1663,7 @@ function istekIsleyici(req, res) {
               maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
               tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
               ihlalSayisi: Number(devamIhlal && devamIhlal.ihlalSayisi) || 0,
+              uzunKopmaIhlali,
               mevcutOturumDevam: true
             });
           }
@@ -1863,7 +1866,7 @@ function istekIsleyici(req, res) {
         const maks = Number(sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.maksIhlal) || 0;
         const nb = Cekirdek.isleSinavNabzi(okuSinavIhlalKaydi(token), Date.now(), maks);
         yazSinavIhlalKaydi(token, nb.kayit);
-        return gonderJson(res, 200, { ihlalSayisi: Number(nb.kayit.ihlalSayisi) || 0, maksIhlal: maks, kilitli: Boolean(nb.kayit.kilitli), kesinti: nb.kesinti, kalanMs: Math.max(0, oturum.bitisMs - Date.now()) });
+        return gonderJson(res, 200, { ihlalSayisi: Number(nb.kayit.ihlalSayisi) || 0, maksIhlal: maks, kilitli: Boolean(nb.kayit.kilitli), kesinti: nb.kesinti, sonIhlalTuru: (Array.isArray(nb.kayit.ihlaller) && nb.kayit.ihlaller.length ? String(nb.kayit.ihlaller[nb.kayit.ihlaller.length - 1].tur || '') : ''), kalanMs: Math.max(0, oturum.bitisMs - Date.now()) });
       })
       .catch((err) => gonderJson(res, 400, { hata: err.message }));
     return;

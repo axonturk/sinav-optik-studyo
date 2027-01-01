@@ -140,7 +140,7 @@ const OGRENCILER = [{ ogrNo: '2023104011', adSoyad: 'Ali Yılmaz' }, { ogrNo: '2
     await s.evaluate(() => window.dispatchEvent(new Event('blur')));
     await bekle(800);
     const ilk = await s.evaluate(() => ({ sayac: document.getElementById('kiosk-ihlal-sayac').textContent, uyari: document.getElementById('kiosk-ihlal-uyari-kutusu').textContent }));
-    kontrol('1. ihlal: sayaç "1 / 2" ve "bir ihlal daha olursa sınavınız sonlandırılacak" uyarısı', /1 \/ 2/.test(ilk.sayac) && /Bir ihlal daha olursa sınavınız otomatik olarak sonlandırılacak/.test(ilk.uyari), JSON.stringify(ilk));
+    kontrol('1. ihlal: sayaç "1 / 2" ve sade "SON UYARI" (teknik mühür yok)', /1 \/ 2/.test(ilk.sayac) && /SON UYARI — 1\. ihlal: .*Bir ihlal daha olursa sınavın otomatik biter/.test(ilk.uyari) && !/Delil Mühür|KİOSK/.test(ilk.uyari), JSON.stringify(ilk));
     await s.evaluate(() => window.dispatchEvent(new Event('blur')));
     await bekle(2000);
     const bitti = await s.evaluate(() => ({ aktif: document.body.classList.contains('kiosk-aktif'), ot: window.__kioskOturumOku ? window.__kioskOturumOku() : null, sahne: getComputedStyle(document.getElementById('kiosk-soru-sahne')).display }));

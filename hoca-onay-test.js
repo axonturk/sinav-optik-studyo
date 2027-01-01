@@ -484,8 +484,8 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
 
   const ihlalUyariMetin = await sayfa.$eval('#kiosk-ihlal-uyari-kutusu', (el) => el.innerText);
   kontrol(
-    ihlalUyariMetin.includes('1 / 3') && ihlalUyariMetin.includes('CONTEXTMENU'),
-    'UI Kiosk: Sağ tık engellendi, 1/3 ihlal sayacı ve kriptografik mühür uyarısı gösterildi'
+    /^⚠️ 1\. ihlal: kopyalama, yapıştırma ya da sağ tık denedin\. 2 hakkın kaldı; 3\. ihlalde sınavın otomatik biter\.$/.test(ihlalUyariMetin.trim()),
+    'UI Kiosk: Sağ tık engellendi, öğrenciye sade uyarı (ne oldu + 2 hakkın kaldı) gösterildi'
   );
 
   // Katman 3: Mobil/Masaüstü Ekran Bölme (Split-Screen) algılama -> 2. ihlal + Karantina Perdesi
