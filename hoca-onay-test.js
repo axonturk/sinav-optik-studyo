@@ -502,6 +502,8 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
 
   // Pencereyi tam boyuta geri getir ve 3. ihlali (Odak kaybı / Sekme değişimi) tetikle -> Sınav otomatik bitmeli!
   await sayfa.setViewport({ width: 1440, height: 900 });
+  // Aynı ayrılışın izleri 3 sn içinde tek ihlal sayılır (telefonda Ana Ekran = odak + gizlenme + tam ekran); ayrı bir çıkış için bekle
+  await new Promise((r) => setTimeout(r, 3200));
   await sayfa.evaluate(() => window.dispatchEvent(new Event('blur')));
   await new Promise((r) => setTimeout(r, 250));
 

@@ -303,7 +303,7 @@ function kontrol(ad, kosul, detay = '') {
     await ctx2.close();
 
     // 5-7. senaryoların öğrencileri sınıf listesine eklenir (sahte numaralar)
-    await api('/api/ogrenci-qr-senkron', { oturumKodu: 'GENEL', ogrenciler: ['2023104033', '2023104034', '2023104035'].map((n) => ({ ogrNo: n, adSoyad: `Ajan Ek ${n.slice(-2)}`, bolum: 'Test' })) }, hb);
+    await api('/api/ogrenci-qr-senkron', { oturumKodu: 'GENEL', ogrenciler: ['2023104033', '2023104034', '2023104035', '2023104036', '2023104037'].map((n) => ({ ogrNo: n, adSoyad: `Ajan Ek ${n.slice(-2)}`, bolum: 'Test' })) }, hb);
 
     // ── 5) 30 öğrenci 2. tur: teslim edilmiş sınava BAŞKA cihazdan yeniden giriş (9990152) ──
     const ctx3 = await tarayici.createBrowserContext();
@@ -439,6 +439,82 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('3. ihlalde sınav biter, kırmızı ihlal kartı çıkar', /⛔ Sınavın ihlal sınırı aşıldığı için sonlandırıldı/.test(kart8), kart8.slice(0, 120));
     kontrol('Uyarı senaryosunda JS hatası / uyarı penceresi yok', hata8.length === 0, hata8.join(' | '));
     await ctx8.close();
+
+    // ── 9) Telefonda tek çıkış (Ana Ekran) = TEK ihlal: odak kaybı + uygulamadan çıkış + ekran küçülmesi aynı anda gelir ──
+    const tan9 = await api('/api/online-sinav-tanimla', { sinavId: 'AJAN-AYRILIS', baslik: 'Ayrılış Testi', sureDk: 30, aktif: true, maksIhlal: 3, tamEkranZorunlu: false }, hb);
+    await hesapAc('2023104036', 'Ajan.Test2036');
+    const ctx9 = await tarayici.createBrowserContext();
+    const s9 = await ctx9.newPage();
+    await s9.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata9 = [];
+    s9.on('pageerror', (e) => hata9.push(e.message));
+    s9.on('dialog', async (dl) => { hata9.push(`dialog: ${dl.message()}`); await dl.dismiss(); });
+    await s9.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s9.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(500);
+    await s9.type('#kiosk-h-ogr-no', '2023104036');
+    await s9.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await s9.type('#kiosk-h-sifre', 'Ajan.Test2036');
+    await s9.click('#btn-kiosk-h-giris');
+    await bekle(800);
+    await s9.click('#kiosk-okudum-onay');
+    await s9.click('#btn-kiosk-oturum-baslat');
+    await bekle(1500);
+    const anaEkran = async () => {
+      // Gerçek telefondaki sıra (Android, 01.01.2027 cihaz testi): önce odak kaybı, ~1 sn sonra sayfa gizlenir;
+      // öğrenci dışarıda kalır (burada 3,5 sn: 3 sn'lik pencereden uzun); tam ekran çıkışı ancak DÖNÜŞTE bildirilir
+      await s9.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await bekle(900);
+      await s9.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await bekle(3500);
+      await s9.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await s9.setViewport({ width: 200, height: 400, isMobile: true, hasTouch: true });
+      await bekle(500);
+      await s9.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+      await bekle(900);
+    };
+    const durum9 = () => s9.evaluate(() => ({
+      sayac: (document.getElementById('kiosk-ihlal-sayac') || {}).textContent || '',
+      uyari: (() => { const k = document.getElementById('kiosk-ihlal-uyari-kutusu'); return k && !k.hidden ? k.textContent.replace(/\s+/g, ' ').trim() : ''; })()
+    }));
+    await anaEkran();
+    const d91 = await durum9();
+    kontrol('Tek çıkışın üç izi TEK ihlal sayılır, dönüşte gelen iz dahil (sayaç 1 / 3, sınav sürüyor)', tan9.kod === 200 && /1 \/ 3/.test(d91.sayac), JSON.stringify(d91));
+    kontrol('Öğrenci 1. ihlal uyarısını görür ("2 hakkın kaldı")', /^⚠️ 1\. ihlal: sınav penceresinden çıktın\. 2 hakkın kaldı; 3\. ihlalde sınavın otomatik biter\.$/.test(d91.uyari), d91.uyari);
+    await bekle(1500);
+    const l9 = ((await api('/api/kiosk-log-indir?sinavId=AJAN-AYRILIS', undefined, hb)).v.loglar || []).filter((l) => l.ogrNo === '2023104036');
+    const ihlalLog9 = l9.filter((l) => /^IHLAL_/.test(l.olayTuru));
+    const ekIz9 = l9.filter((l) => l.olayTuru === 'AYRILIS_EK_IZ');
+    kontrol('Sunucuya tek ihlal gider; diğer izler delil olarak kalır (AYRILIS_EK_IZ)', ihlalLog9.length === 1 && ekIz9.length >= 1, JSON.stringify(l9.map((l) => l.olayTuru)));
+    await bekle(2600);
+    await anaEkran();
+    const d92 = await durum9();
+    kontrol('3 sn sonra yeni bir çıkış ayrı ihlaldir (SON UYARI, 2 / 3)', /2 \/ 3/.test(d92.sayac) && /^⚠️ SON UYARI — 2\. ihlal:/.test(d92.uyari), JSON.stringify(d92));
+    kontrol('Ayrılış senaryosunda JS hatası / uyarı penceresi yok', hata9.length === 0, hata9.join(' | '));
+    await ctx9.close();
+
+    // ── 10) Sunucu da birleştirir: eski sürümde kalmış telefon üç IHLAL_ kaydını art arda gönderse bile tek sayılır ──
+    const gt10 = await hesapAc('2023104037', 'Ajan.Test2037');
+    const b10 = await api('/api/ogrenci-oturum-baslat', { ogrNo: '2023104037', adSoyad: 'Eski Sürüm', girisToken: gt10 });
+    const t10 = b10.v.token;
+    const gonder10 = (tur) => api('/api/kiosk-log-kaydet', { token: t10, olayTuru: tur, aciklama: 'eski sürüm' }, { Authorization: `Bearer ${t10}` });
+    const y10 = [];
+    for (const tur of ['IHLAL_ODAK_KAYBI', 'IHLAL_SEKME_UYGULAMA', 'IHLAL_TAM_EKRAN_CIKIS']) y10.push((await gonder10(tur)).v.ihlalSayisi);
+    kontrol('Sunucu: aynı çıkışın üç IHLAL_ kaydı tek ihlal (1, 1, 1)', JSON.stringify(y10) === '[1,1,1]', JSON.stringify(y10));
+    const kopya10 = (await gonder10('IHLAL_KOPYALA_SAG_TIK')).v.ihlalSayisi;
+    kontrol('Sunucu: ayrılış dışı ihlal (kopyalama) birleştirilmez, ayrı sayılır', kopya10 === 2, String(kopya10));
+    await bekle(3200);
+    const sonra10 = (await gonder10('IHLAL_SEKME_UYGULAMA')).v.ihlalSayisi;
+    kontrol('Sunucu: 3 sn sonraki çıkış yeni ihlaldir', sonra10 === 3, String(sonra10));
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {

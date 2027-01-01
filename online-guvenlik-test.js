@@ -79,7 +79,7 @@ const OGRENCILER = [{ ogrNo: '2023104011', adSoyad: 'Ali Yılmaz' }, { ogrNo: '2
     kontrol('Kural onayı ihlal sayılmaz', onay.kod === 201 && onay.v.ihlalSayisi === undefined);
     const i1 = await log('IHLAL_SEKME_UYGULAMA');
     kontrol('1. ihlal sunucuda sayıldı, kilit yok', i1.v.ihlalSayisi === 1 && i1.v.kilitli === false && i1.v.maksIhlal === 2, JSON.stringify(i1.v));
-    const i2 = await log('IHLAL_ODAK_KAYBI');
+    const i2 = await log('IHLAL_KOPYALA_SAG_TIK'); // ODAK_KAYBI 3 sn içinde aynı ayrılışın izi sayılırdı
     kontrol('2. ihlalde oturum sunucuda kilitlendi', i2.v.ihlalSayisi === 2 && i2.v.kilitli === true, JSON.stringify(i2.v));
     const c2 = await api('/api/ogrenci-cevap', { token: ot.v.token, soruId: ot.v.sorular[1].id, secim: 'Y' }, TB);
     kontrol('Kilitli oturum yeni cevap kabul etmez (tarayıcı kurcalansa bile)', c2.kod === 403 && c2.v.ihlalKilidi === true, JSON.stringify(c2.v));
@@ -141,6 +141,7 @@ const OGRENCILER = [{ ogrNo: '2023104011', adSoyad: 'Ali Yılmaz' }, { ogrNo: '2
     await bekle(800);
     const ilk = await s.evaluate(() => ({ sayac: document.getElementById('kiosk-ihlal-sayac').textContent, uyari: document.getElementById('kiosk-ihlal-uyari-kutusu').textContent }));
     kontrol('1. ihlal: sayaç "1 / 2" ve sade "SON UYARI" (teknik mühür yok)', /1 \/ 2/.test(ilk.sayac) && /SON UYARI — 1\. ihlal: .*Bir ihlal daha olursa sınavın otomatik biter/.test(ilk.uyari) && !/Delil Mühür|KİOSK/.test(ilk.uyari), JSON.stringify(ilk));
+    await bekle(2600); // aynı ayrılışın izleri 3 sn içinde tek ihlal sayılır; ayrı bir çıkış için bekle
     await s.evaluate(() => window.dispatchEvent(new Event('blur')));
     await bekle(2000);
     const bitti = await s.evaluate(() => ({ aktif: document.body.classList.contains('kiosk-aktif'), ot: window.__kioskOturumOku ? window.__kioskOturumOku() : null, sahne: getComputedStyle(document.getElementById('kiosk-soru-sahne')).display }));

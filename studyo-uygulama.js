@@ -14586,6 +14586,17 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     ) => {
       const ot = durum.kioskOturum;
       if (!ot || ot.bitirmeSuruyor || ot.teslimOnaylandi || ot.kioskKasitliCikis) return;
+      // Tek ayrılış = tek ihlal: aynı çıkışın diğer izleri delil kaydına yazılır (IHLAL_ öneki yok, sunucu saymaz), sayaç artmaz.
+      // Ayrılış penceresi sayfa gizli kaldıkça açık kalır ve geri dönüşten sonra 3 sn daha sürer: Android tam ekran
+      // çıkışını öğrenci sınava DÖNÜNCE bildirir. Uzun süre dışarıda kalmak ayrıca sayılır (nabız kesintisi, 5 dk kopma).
+      const simdiMs = Date.now();
+      const ayrilisMi = C.ayrilisIhlaliMi(olayTuru);
+      if (ayrilisMi && simdiMs < (Number(ot.ayrilisPencereSonuMs) || 0)) {
+        ekleKioskDelilLog('AYRILIS_EK_IZ', `${aciklama} [Aynı ayrılışın parçası (${olayTuru}); ayrı ihlal sayılmadı.]`);
+        if (perdeAcilsinMi && perdeMesaji) gosterKioskKarantinaPerdesi(perdeMesaji);
+        return;
+      }
+      if (ayrilisMi) ot.ayrilisPencereSonuMs = document.hidden ? Infinity : simdiMs + C.AYRILIS_BIRLESTIRME_MS;
       ot.ihlalSayisi++;
       guncelleKioskIhlalSayaci();
 
@@ -14612,6 +14623,9 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     document.addEventListener('visibilitychange', () => {
       const ot = durum.kioskOturum;
       if (window.__kioskSayfaKapaniyor) return;
+      // Ayrılış penceresi: gizliyken açık kalır, öğrenci dönünce 3 sn sonra kapanır (bkz. kaydetKioskIhlal)
+      if (ot && document.hidden && Number(ot.ayrilisPencereSonuMs) > Date.now()) ot.ayrilisPencereSonuMs = Infinity;
+      if (ot && !document.hidden && ot.ayrilisPencereSonuMs === Infinity) ot.ayrilisPencereSonuMs = Date.now() + C.AYRILIS_BIRLESTIRME_MS;
       if (document.hidden && ot && !ot.bitirmeSuruyor && !ot.teslimOnaylandi && !ot.kioskKasitliCikis) {
         ot.sonVisibilityIhlalMs = Date.now();
         kaydetKioskIhlal(
@@ -14668,7 +14682,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
           'IHLAL_TAM_EKRAN_CIKIS',
           'Öğrenci zorunlu Tam Ekran (Fullscreen) Kiosk kilidinden çıktı (ESC / sistem hareketi).',
           true,
-          'Tam ekran Kiosk kilidinden çıktığınız tespit edildi ve delil loguna işlendi. Soruyu görmek için tam ekrana dönün.'
+          'Tam ekrandan çıktın. Soruyu görmek için aşağıdaki düğmeyle tam ekrana dön.'
         );
       }
     });
@@ -14706,7 +14720,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       const genOran = (window.innerWidth || 1024) / Math.max(1, basG);
       const yukOran = (window.innerHeight || 768) / Math.max(1, basY);
       if (genOran < 0.68 || (!metinGirisiMi && yukOran < 0.62)) {
-        const perdeMesaji = 'Ekran bölme (Split-Screen / Yüzen Pencere) tespit edildi! Devam etmek için sınav penceresini tam boyuta getirin.';
+        const perdeMesaji = 'Ekranı böldün ya da pencereyi küçülttün. Devam etmek için sınav penceresini tam boyuta getir.';
         if (!ot.ekranBolmeDurumunda) {
           ot.ekranBolmeDurumunda = true;
           kaydetKioskIhlal(
@@ -14777,7 +14791,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
               'IHLAL_COKLU_SEKME',
               `Aynı tarayıcıda ikinci bir sınav sekmesi açıldığı tespit edildi (Öğrenci: ${ev.data.ogrNo || 'Bilinmiyor'}).`,
               true,
-              'Aynı tarayıcıda birden fazla sınav sekmesi açıldığı tespit edildi! Diğer sekmeyi kapatıp bu ekrana dönün.'
+              'Sınav başka bir sekmede de açık. O sekmeyi kapatıp bu ekrana dön.'
             );
           }
         });
