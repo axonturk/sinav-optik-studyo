@@ -7381,6 +7381,22 @@
     const fark = Number(simdiMs) - son;
     return ayrilisIhlaliMi(olayTuru) && son > 0 && fark >= 0 && fark < AYRILIS_BIRLESTIRME_MS;
   }
+  /* Öğretmenin üst şeridi için bekleyen doğrulama kodları: 10 dk içindekiler, öğrenci başına en yenisi, en yeni önce (en çok 20) */
+  const BEKLEYEN_KOD_OMRU_MS = 10 * 60 * 1000;
+  function ozetleBekleyenKodlar(kodlar, simdiMs = Date.now()) {
+    const enYeni = new Map();
+    (Array.isArray(kodlar) ? kodlar : []).forEach((k) => {
+      if (!k || !k.ogrNo || !k.kod || !Number(k.zamanMs)) return;
+      const yas = simdiMs - Number(k.zamanMs);
+      if (yas < 0 || yas >= BEKLEYEN_KOD_OMRU_MS) return;
+      const onceki = enYeni.get(String(k.ogrNo));
+      if (!onceki || Number(k.zamanMs) > Number(onceki.zamanMs)) enYeni.set(String(k.ogrNo), k);
+    });
+    return [...enYeni.values()]
+      .sort((a, b) => Number(b.zamanMs) - Number(a.zamanMs))
+      .slice(0, 20)
+      .map((k) => ({ ogrNo: String(k.ogrNo), kod: String(k.kod), amac: k.amac === 'sifirlama' ? 'sifirlama' : 'kayit', kalanSn: Math.max(0, Math.ceil((BEKLEYEN_KOD_OMRU_MS - (simdiMs - Number(k.zamanMs))) / 1000)) }));
+  }
   function isleSinavIhlali(kayit, olayTuru, simdiMs = Date.now(), maksIhlal = 0) {
     const k = kayit && typeof kayit === 'object' ? kayit : {};
     if (ayrilisIhlaliBirlesirMi(k.sonAyrilisGrupMs, olayTuru, simdiMs)) {
@@ -11696,6 +11712,7 @@
     isleSinavKopmasi,
     esitleIstemciIhlalSayisi,
     AYRILIS_IHLAL_TURLERI,
+    ozetleBekleyenKodlar,
     AYRILIS_BIRLESTIRME_MS,
     ayrilisIhlaliMi,
     ayrilisIhlaliBirlesirMi,

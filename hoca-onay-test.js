@@ -465,7 +465,8 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
   kontrol(
     /^\d{2}:\d{2}$/.test(geriSayimBilgi.sureMetin) &&
       geriSayimBilgi.sureMetin !== '40:00' &&
-      geriSayimBilgi.etiketMetin.includes('Geri Sayım Aktif') &&
+      // Gece yarısına yakın koşuda sınav penceresi erken kapanır: etiket "… 'de kapanır · süreniz buna göre kısaldı" olur (doğru davranış)
+      /Geri Sayım Aktif|kapanır · süreniz buna göre kısaldı/.test(geriSayimBilgi.etiketMetin) &&
       geriSayimBilgi.barGenislik.endsWith('%'),
     `UI Kiosk: Sınav esnasında canlı geri sayım sayacı (${geriSayimBilgi.sureMetin}) ve ilerleme çubuğu (${geriSayimBilgi.barGenislik}) aktif çalışıyor`
   );

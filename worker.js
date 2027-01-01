@@ -2337,6 +2337,22 @@ export default {
     if (metot === 'GET' && yol === '/api/ogrenci-hesap/ayar') {
       return gonderJson(200, { hesapZorunlu: ogrenciHesabiZorunluMu(env), epostaHazir: epostaServisiHazirMi(env) });
     }
+    /* Öğretmen üst şeridi: yalnız bekleyen kod satırları okunur (tam yükleme yok; 15 sn'de bir çağrılır) */
+    if (metot === 'GET' && yol === '/api/ogrenci-hesap/bekleyen-kodlar') {
+      try {
+        const token = cozHocaTokenIstekten(request, null, urlNesne);
+        if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(401, { hata: 'Öğretmen oturumu gerekli.' });
+        if (epostaServisiHazirMi(env)) return gonderJson(200, { kodlar: [], epostaHazir: true });
+        let kaynak = sunucuDurumu.ogrenciBekleyenKodlar;
+        if (env && env.SINAV_DB) {
+          const r = await env.SINAV_DB.prepare("SELECT deger_json FROM sistem_durumu WHERE anahtar >= 'ogrenci_kod:' AND anahtar < 'ogrenci_kod;'").all();
+          kaynak = ((r && r.results) || []).map((x) => { try { return JSON.parse(x.deger_json); } catch (_) { return null; } });
+        }
+        return gonderJson(200, { kodlar: Cekirdek.ozetleBekleyenKodlar(kaynak, Date.now()), epostaHazir: false });
+      } catch (err) {
+        return sunucuHataYaniti(err);
+      }
+    }
     if (yol === '/api/ogrenci-hesap/hoca-liste' || yol === '/api/ogrenci-hesap/hoca-sifirla') {
       try {
         let govde = {};

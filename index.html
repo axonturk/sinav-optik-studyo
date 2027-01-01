@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Evrensel Sınav Kağıdı Stüdyosu &amp; Mobil Optik Okuyucu (OMR)</title>
-  <link rel="stylesheet" href="ortak.css?v=20270101j" />
+  <link rel="stylesheet" href="ortak.css?v=20270101k" />
   <link rel="manifest" href="manifest-studyo.webmanifest" />
   <meta name="theme-color" content="#2F5BEA" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -203,6 +203,8 @@
     <!-- SAĞ ÇALIŞMA ALANI: 48px BAĞLAM ÇUBUĞU + ANA İÇERİK -->
     <div class="kabuk-sag-alan">
       <div id="bant-arsiv-donem" class="yazdir-gizle" hidden style="display:none; padding:6px 14px; background:#fef3c7; border-bottom:1px solid #f59e0b; font-size:0.82rem; color:#78350f;">🗄️ <strong id="bant-arsiv-donem-ad">Arşiv dönemi</strong> açık — eski dönem kayıtlarını görüntülüyorsunuz. Yeni sınav için üstteki seçiciden aktif döneme dönün.</div>
+      <!-- Öğrenci doğrulama kodu bekliyorsa öğretmen her sekmede görür (öğrenci ekranında ve sınavda asla görünmez) -->
+      <div id="bant-bekleyen-kodlar" class="yazdir-gizle" hidden role="status" aria-live="polite"></div>
       <div id="sabit-kayit-onay-cubuk" class="yazdir-gizle" role="status" aria-live="polite">
         <div class="sabit-kayit-ic">
           <div class="baglam-sol">
@@ -240,6 +242,7 @@
             <button type="button" class="btn btn-birincil btn-kucuk" id="btn-yasam-dongusu-cta" title="Sıradaki Adım">
               Baskı Öncesi Kontrol
             </button>
+            <button type="button" class="btn btn-hayalet btn-kucuk baglam-ek-btn" id="btn-baglam-ek" aria-expanded="false" aria-label="Diğer seçenekler: dönem, kayıt durumu, Basit/Uzman, dersi sil" title="Diğer seçenekler">⋯</button>
           </div>
         </div>
 
@@ -281,6 +284,8 @@
         <nav id="adim-cubugu" class="adim-cubugu yazdir-gizle" hidden aria-label="Sınav adımları">
           <span class="adim-sinav" id="adim-cubugu-sinav"></span>
           <ol class="adim-liste" id="adim-cubugu-liste"></ol>
+          <!-- Yalnız telefonda görünür: seçili sınavın cevap anahtarıyla kamera okuyucusunu aynı sekmede açar -->
+          <a href="optik-mobil.html" class="btn btn-birincil telefon-kagit-oku" id="btn-telefon-kagit-oku"><span aria-hidden="true">📷</span> Kağıdı telefonla oku</a>
         </nav>
 
         <!-- İLK KURULUM BOŞ DURUM KARTI (Hiç ders eklenmemişken görünür) -->
@@ -2827,6 +2832,7 @@
             <div style="display:flex; gap:8px;">
               <input type="text" id="kiosk-h-ogr-no" inputmode="numeric" autocomplete="username" placeholder="Örn: 2023104011" style="flex:1;" />
               <button type="button" class="btn btn-birincil" id="btn-kiosk-h-devam">Devam</button>
+              <button type="button" class="btn" id="btn-kiosk-h-numara-degistir" hidden>Değiştir</button>
             </div>
           </div>
           <div id="kiosk-h-adim-giris" class="kiosk-h-adim" hidden>
@@ -2836,7 +2842,6 @@
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
               <button type="button" class="btn btn-birincil" id="btn-kiosk-h-giris">Giriş yap</button>
               <button type="button" class="btn btn-hayalet" id="btn-kiosk-h-unuttum">Şifremi unuttum</button>
-              <button type="button" class="btn btn-hayalet" id="btn-kiosk-h-geri-1">Numarayı değiştir</button>
             </div>
           </div>
           <div id="kiosk-h-adim-kayit" class="kiosk-h-adim" hidden>
@@ -2865,7 +2870,6 @@
             <div style="font-size:12px; color:var(--metin-ikincil);">En az 8 karakter; büyük harf, küçük harf, rakam ve simge içermeli.</div>
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
               <button type="button" class="btn btn-birincil" id="btn-kiosk-h-kod-gonder">Doğrulama kodunu gönder</button>
-              <button type="button" class="btn btn-hayalet" id="btn-kiosk-h-geri-2">Numarayı değiştir</button>
             </div>
           </div>
           <div id="kiosk-h-adim-kod" class="kiosk-h-adim" hidden>
@@ -3737,7 +3741,7 @@
 
   <script src="qrcode-generator.js"></script>
   <script src="xlsx.full.min.js"></script>
-  <script src="guvenlik-ve-veri.js?v=20270101j"></script>
-  <script src="studyo-uygulama.js?v=20270101j"></script>
+  <script src="guvenlik-ve-veri.js?v=20270101k"></script>
+  <script src="studyo-uygulama.js?v=20270101k"></script>
 </body>
 </html>
