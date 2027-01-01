@@ -7199,6 +7199,8 @@
           kisiyeOzelSorular = veri.sorular;
         }
         if (veri.maksIhlal !== undefined) onl.__sunucuMaksIhlal = Number(veri.maksIhlal) || 0;
+        if (veri.tamEkranZorunlu !== undefined) onl.__sunucuTamEkran = Boolean(veri.tamEkranZorunlu);
+        onl.__devamKilitli = veri.mevcutOturumDevam && Array.isArray(veri.kilitliSoruIdleri) ? veri.kilitliSoruIdleri.map(String) : null;
       } catch (_) {
         sessionStorage.removeItem('kiosk_token');
         sessionStorage.removeItem('AKTIF_KIOSK_OTURUM_V1');
@@ -7209,8 +7211,12 @@
       }
     }
 
+    // Öğretmenin seçimi sunucudan gelir (öğrencinin cihazındaki varsayılan değil)
     const tamEkranZorunluEl = document.getElementById('online-tam-ekran-zorunlu');
-    const tamEkranZorunlu = tamEkranZorunluEl ? Boolean(tamEkranZorunluEl.checked) : true;
+    let tamEkranZorunlu = tamEkranZorunluEl ? Boolean(tamEkranZorunluEl.checked) : true;
+    if (onl.__sunucuTamEkran !== undefined) { tamEkranZorunlu = onl.__sunucuTamEkran; delete onl.__sunucuTamEkran; }
+    const devamKilitli = onl.__devamKilitli ? new Set(onl.__devamKilitli) : null;
+    delete onl.__devamKilitli;
     const maksIhlalSecEl = document.getElementById('online-maks-ihlal');
     let etkinMaksIhlal = maksIhlalSecEl && maksIhlalSecEl.value !== undefined
       ? (parseInt(maksIhlalSecEl.value, 10) || 0)
@@ -7251,6 +7257,17 @@
       sonVisibilityIhlalMs: 0
     };
 
+    // Kaldığı yerden devam: cevaplanmış (kilitli) sorular atlanır, süre sunucudaki bitiş anından işler
+    if (devamKilitli && durum.kioskOturum && Array.isArray(durum.kioskOturum.sorular)) {
+      const ot0 = durum.kioskOturum;
+      ot0.sorular.forEach((q, i) => { if (devamKilitli.has(String(q.id || `S-${i + 1}`))) ot0.cevaplar[i] = ot0.cevaplar[i] !== undefined ? ot0.cevaplar[i] : '(önceden kilitlendi)'; });
+      const ilkAcik = ot0.sorular.findIndex((q, i) => !devamKilitli.has(String(q.id || `S-${i + 1}`)));
+      ot0.aktifSoruIdx = ilkAcik >= 0 ? ilkAcik : ot0.sorular.length - 1;
+      ot0.devamEdildi = true;
+      ot0.devamKilitliSayisi = devamKilitli.size;
+      try { ekleKioskDelilLog('OTURUM_DEVAM', `Öğrenci sınavına yeniden bağlandı; ${devamKilitli.size} soru önceden cevaplanmıştı, ${ot0.aktifSoruIdx + 1}. sorudan devam ediyor.`); } catch (_) {}
+      if (ilkAcik < 0) { setTimeout(() => { bitirKioskOturumu('Tamamlandı'); }, 0); }
+    }
     try {
       ekleKioskDelilLog('KURAL_ONAYI', `Öğrenci sınav kurallarını okuyup kabul etti (ihlal sınırı: ${durum.kioskOturum && durum.kioskOturum.maksIhlal > 0 ? durum.kioskOturum.maksIhlal : 'yalnız kayıt'}).`);
     } catch (_) {}
@@ -8026,6 +8043,48 @@
         `;
       })
       .join('');
+  }
+
+  /* Öğretmen: öğrencilerin kendi cihazlarından girdiği online sınavın oturumları sunucudan gelir (canlı) */
+  let __onlineSonucKopyaCiftleri = [];
+  async function cekOnlineSonuclariSunucudan() {
+    if (!(location.protocol === 'http:' || location.protocol === 'https:')) return false;
+    const token = sessionStorage.getItem('hoca_token') || '';
+    if (!token || !durum.onlineSinav) return false;
+    let v = null;
+    try {
+      const y = await fetch('/api/online-sonuclar', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+      if (!y.ok) return false;
+      v = await y.json();
+    } catch (_) { return false; }
+    if (!v || !Array.isArray(v.oturumlar)) return false;
+    if (!Array.isArray(durum.onlineSinav.oturumlar)) durum.onlineSinav.oturumlar = [];
+    const etiket = { sinavda: 'Sınavda', teslim: 'Teslim etti', 'sure-doldu': 'Süre doldu', 'ihlal-kilidi': 'İhlal kilidi' };
+    v.oturumlar.forEach((o) => {
+      const kayit = {
+        ogrNo: o.ogrNo, adSoyad: o.adSoyad, sinavId: o.sinavId,
+        durum: `${etiket[o.durum] || o.durum}${o.durum === 'sinavda' ? ` (${o.cevaplanan}/${o.soruSayisi})` : ''}${o.yenidenBaglanma ? ` · ${o.yenidenBaglanma} kez yeniden bağlandı` : ''}`,
+        teslim: o.durum === 'teslim',
+        ihlalSayisi: Number(o.ihlalSayisi) || 0,
+        puan: o.durum === 'teslim' ? o.puan : '—',
+        teslimFisKodu: o.teslimKodu || '',
+        dyDogru: o.dyDogru, dyYanlis: o.dyYanlis, dyBos: o.dyBos, testDogru: o.testDogru, testYanlis: o.testYanlis, testBos: o.testBos,
+        dyDetay: o.dyDetay || [], testDetay: o.testDetay || [],
+        sunucudan: true
+      };
+      const i = durum.onlineSinav.oturumlar.findIndex((x) => x && x.ogrNo === kayit.ogrNo && (x.sinavId || '') === (kayit.sinavId || ''));
+      if (i >= 0) durum.onlineSinav.oturumlar[i] = Object.assign({}, durum.onlineSinav.oturumlar[i], kayit);
+      else durum.onlineSinav.oturumlar.push(kayit);
+    });
+    __onlineSonucKopyaCiftleri = Array.isArray(v.kopyaCiftleri) ? v.kopyaCiftleri : [];
+    guncelleOnlineOturumTablosu();
+    const ozet = document.getElementById('online-canli-ozet');
+    if (ozet) {
+      const say = (k) => v.oturumlar.filter((o) => o.durum === k).length;
+      ozet.innerHTML = `<strong>${v.oturumlar.length}</strong> öğrenci girdi · <strong>${say('sinavda')}</strong> sınavda · <strong>${say('teslim')}</strong> teslim etti${say('sure-doldu') ? ` · ${say('sure-doldu')} süresi doldu` : ''}${say('ihlal-kilidi') ? ` · <span style="color:var(--tehlike);">${say('ihlal-kilidi')} ihlal kilidi</span>` : ''} · son yenileme ${new Date().toLocaleTimeString('tr-TR')}`
+        + (__onlineSonucKopyaCiftleri.length ? `<div style="margin-top:4px; color:var(--tehlike);">⚠️ Cevap benzerliği: ${__onlineSonucKopyaCiftleri.slice(0, 5).map((c) => `${C.kacisHTML(c.ogrenci1No)}–${C.kacisHTML(c.ogrenci2No)} (%${C.kacisHTML(c.benzerlikYuzde)})`).join(', ')}${__onlineSonucKopyaCiftleri.length > 5 ? ` ve ${__onlineSonucKopyaCiftleri.length - 5} çift daha` : ''}</div>` : '');
+    }
+    return true;
   }
 
   function guncelleOnlineOturumTablosu() {
@@ -14031,11 +14090,19 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       });
     }
 
+    // Online Sınav ekranı açıkken öğrenci oturumları 10 sn'de bir sunucudan yenilenir
+    setInterval(() => {
+      const panel = document.getElementById('sekme-online');
+      if (panel && panel.classList.contains('aktif') && !document.hidden) cekOnlineSonuclariSunucudan();
+    }, 10000);
+    document.querySelectorAll('.sekme-btn[data-sekme="sekme-online"]').forEach((b) => b.addEventListener('click', () => { cekOnlineSonuclariSunucudan(); }));
     const btnOnlineSonucAktar = document.getElementById('btn-online-sonuc-aktar');
     if (btnOnlineSonucAktar) {
-      btnOnlineSonucAktar.addEventListener('click', () => {
-        const oturumlar = durum.onlineSinav.oturumlar || [];
-        if (oturumlar.length === 0) return;
+      btnOnlineSonucAktar.addEventListener('click', async () => {
+        await cekOnlineSonuclariSunucudan();
+        // Sınavı sürmekte olan öğrencinin yarım puanı aktarılmaz; yalnız teslim edilenler
+        const oturumlar = (durum.onlineSinav.oturumlar || []).filter((o) => o && (!o.sunucudan || o.teslim));
+        if (oturumlar.length === 0) { guncelleKayitDurumCubuguUI('hata', '⚠️ Aktarılacak teslim edilmiş online sınav yok.'); return; }
         oturumlar.forEach((ot) => {
           const mIdx = durum.okumaSonuclari.findIndex((s) => s.ogrNo === ot.ogrNo);
           const mevcut = mIdx >= 0 ? durum.okumaSonuclari[mIdx] : null;
@@ -14072,6 +14139,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
         verileriKaydet();
         guncelleOmrTabloVeKuyruk();
         guncelleMaddeAnaliziSekmesi();
+        guncelleKayitDurumCubuguUI('kaydedildi', `✅ ${oturumlar.length} öğrencinin online sınav sonucu Değerlendirme'ye aktarıldı`);
       });
     }
 

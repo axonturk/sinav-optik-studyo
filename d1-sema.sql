@@ -168,3 +168,13 @@ CREATE TABLE IF NOT EXISTS ogrenci_itirazlari (
   aciklama TEXT NOT NULL,
   zaman_ms INTEGER NOT NULL
 );
+
+
+-- Online sınav cevapları: her cevap kendi satırında (aynı soruya ikinci cevap PRIMARY KEY ile reddedilir)
+CREATE TABLE IF NOT EXISTS ogrenci_cevaplari (
+  token_hash TEXT NOT NULL,
+  soru_id TEXT NOT NULL,
+  secim TEXT NOT NULL,
+  zaman_ms INTEGER NOT NULL,
+  PRIMARY KEY (token_hash, soru_id)
+);

@@ -259,6 +259,8 @@ async function yukleSistemDurumuD1(env) {
     const yeniHesaplar = {};
     const yeniTokenlar = new Map();
     const yeniKodlar = [];
+    const satirOturumlari = new Map();
+    let topluOturumlar = null;
     for (const s of liste) {
       if (!s || !s.anahtar || !s.deger_json) continue;
       const v = JSON.parse(s.deger_json);
@@ -286,7 +288,9 @@ async function yukleSistemDurumuD1(env) {
       } else if (s.anahtar === 'kayitli_ogrenciler' && Array.isArray(v)) {
         sunucuDurumu.kayitliOgrenciler = new Map(v);
       } else if (s.anahtar === 'aktif_tokenlar' && Array.isArray(v)) {
-        sunucuDurumu.aktifTokenlar = new Map(v);
+        topluOturumlar = v;
+      } else if (s.anahtar.startsWith('ogr_oturum:') && v && typeof v === 'object') {
+        satirOturumlari.set(s.anahtar.slice('ogr_oturum:'.length), v);
       } else if (s.anahtar === 'ogrenci_qr_kuyruk' && Array.isArray(v)) {
         sunucuDurumu.ogrenciQrKuyrugu = new Map(v);
       } else if (s.anahtar === 'omr_sonuc_kuyruk' && Array.isArray(v)) {
@@ -302,6 +306,12 @@ async function yukleSistemDurumuD1(env) {
       } else if (s.anahtar.startsWith('ogrenci_kod:') && v && v.zamanMs) {
         yeniKodlar.push(v);
       }
+    }
+    // Eski toplu kayıt + satır satır oturumlar (satır olan her zaman günceldir)
+    if (topluOturumlar || satirOturumlari.size) {
+      const birlesik = new Map(topluOturumlar || []);
+      satirOturumlari.forEach((ot, tok) => birlesik.set(tok, ot));
+      sunucuDurumu.aktifTokenlar = birlesik;
     }
     sunucuDurumu.ogrenciHesaplari = yeniHesaplar;
     sunucuDurumu.ogrenciGirisTokenlari = yeniTokenlar;
@@ -325,6 +335,31 @@ async function kaydetOgrenciHesabiD1(env, ogrNo) {
   const h = sunucuDurumu.ogrenciHesaplari[no];
   if (h) await kaydetSistemAnahtariD1(env, `ogrenci_hesap:${no}`, h);
   else await silSistemAnahtariD1(env, `ogrenci_hesap:${no}`);
+}
+
+/* Online sınav: her oturum kendi satırında (öğrenciler birbirinin kaydını ezmesin) */
+// Değiştirilen nesnenin KENDİSİ yazılır: araya giren bir yeniden yükleme bellekteki kaydı eski haliyle değiştirmiş olabilir
+async function kaydetOgrenciOturumuD1(env, token, ot) {
+  if (!ot) return;
+  sunucuDurumu.aktifTokenlar.set(token, ot);
+  await kaydetSistemAnahtariD1(env, `ogr_oturum:${token}`, ot);
+}
+async function hazirlaCevapTablosu(env) {
+  if (!env || !env.SINAV_DB) return;
+  if (hazirlaCevapTablosu.hazir) return;
+  await env.SINAV_DB.prepare('CREATE TABLE IF NOT EXISTS ogrenci_cevaplari (token_hash TEXT NOT NULL, soru_id TEXT NOT NULL, secim TEXT NOT NULL, zaman_ms INTEGER NOT NULL, PRIMARY KEY (token_hash, soru_id))').run();
+  hazirlaCevapTablosu.hazir = true;
+}
+/* Cevaplar kendi satırlarında: belleğe birleştirilir (bellekte eksik kalan cevap kaybolmaz) */
+async function birlestirOturumCevaplariD1(env, token, ot) {
+  if (!env || !env.SINAV_DB || !ot) return;
+  try {
+    await hazirlaCevapTablosu(env);
+    const r = await env.SINAV_DB.prepare('SELECT soru_id, secim, zaman_ms FROM ogrenci_cevaplari WHERE token_hash = ?1').bind(Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM')).all();
+    if (!ot.cevaplar || typeof ot.cevaplar !== 'object') ot.cevaplar = {};
+    if (!ot.cevapZamanlari || typeof ot.cevapZamanlari !== 'object') ot.cevapZamanlari = {};
+    ((r && r.results) || []).forEach((x) => { ot.cevaplar[x.soru_id] = x.secim; ot.cevapZamanlari[x.soru_id] = Number(x.zaman_ms) || 0; });
+  } catch (_) {}
 }
 
 function ogrenciTokenOzeti(token) {
@@ -1821,6 +1856,7 @@ export default {
           salonSirri: (sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.salonSirri && sunucuDurumu.aktifSinav.sinavId === String(sinav.sinavId || sinav.kod || 'SINAV-2026-GUZ').slice(0, 80)) ? sunucuDurumu.aktifSinav.salonSirri : Cekirdek.uretSinavGizliAnahtari(),
           izinliAg: String(sinav.izinliAg || '').trim().slice(0, 300),
           sebZorunlu: Boolean(sinav.sebZorunlu),
+          tamEkranZorunlu: sinav.tamEkranZorunlu !== false,
           kisiyeOzel: sinav.kisiyeOzel !== false,
           geriDonusKilit: sinav.geriDonusKilit !== false,
           havuzSorulari: Array.isArray(sinav.havuzSorulari) && sinav.havuzSorulari.length > 0 ? sinav.havuzSorulari : null,
@@ -1955,7 +1991,7 @@ export default {
       try {
         const eylem = yol.split('/').pop();
         const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '127.0.0.1').split(',')[0].trim();
-        const genelSinir = await kontrolHizSiniri(env, `ogr-hesap:${ip}`, 120, 15 * 60 * 1000);
+        const genelSinir = await kontrolHizSiniri(env, `ogr-hesap:${ip}`, 600, 15 * 60 * 1000);
         if (!genelSinir.izinli) {
           return gonderJson(429, { hata: 'Çok fazla istek. Biraz sonra tekrar deneyin.' }, { 'Retry-After': String(genelSinir.tekrarSn) });
         }
@@ -2091,13 +2127,18 @@ export default {
               Cekirdek.sabitSureliEsitMi(gelenKurtarmaHash, mevcutOt.kurtarmaAnahtariHash)
             );
             const tokenEslesir = Boolean(gelenToken && Cekirdek.sabitSureliEsitMi(gelenToken, mevcutToken));
-            if ((gelenKurtarma && !kurtarmaEslesir) || (gelenToken && !tokenEslesir) || (!kurtarmaEslesir && !tokenEslesir)) {
+            // Numara + şifreyle giriş yapmış öğrenci kendi açık sınavına (sekme/telefon kapandıysa, başka cihazdan da) döner
+            const hesapDogrulandi = ogrenciHesabiZorunluMu(env) && ogrenciGirisTokenDogrula(String(govde.girisToken || ''), ogr.ogrNo);
+            if (!hesapDogrulandi && ((gelenKurtarma && !kurtarmaEslesir) || (gelenToken && !tokenEslesir) || (!kurtarmaEslesir && !tokenEslesir))) {
               return gonderJson(409, {
                 hata: 'Bu öğrenci numarası için başka bir cihazda/oturumda aktif bir sınav oturumu devam etmektedir. Oturum devralma reddedildi (409 Conflict).',
                 oturumCakismasi: true
               });
             }
             const mevcutSorular = hazirlaIstemciSorulari(mevcutOt.sorular || sunucuDurumu.aktifSinav.sorular);
+            await birlestirOturumCevaplariD1(env, mevcutToken, mevcutOt);
+            mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
+            await kaydetOgrenciOturumuD1(env, mevcutToken, mevcutOt);
             return gonderJson(200, {
               token: mevcutToken,
               ogrNo: mevcutOt.ogrNo,
@@ -2106,6 +2147,8 @@ export default {
               soruSayisi: mevcutSorular.length,
               sorular: mevcutSorular,
               kilitliSoruIdleri: Object.keys(mevcutOt.cevaplar || {}),
+              maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
+              tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
               mevcutOturumDevam: true
             });
           }
@@ -2139,7 +2182,7 @@ export default {
           : uretRastgeleToken(16);
         const kurtarmaAnahtariHash = Cekirdek.uretDelilLogHash(kurtarmaAnahtari, 'OGR-KURTARMA');
         const bitisMs = Date.now() + sunucuDurumu.aktifSinav.sureDk * 60 * 1000;
-        sunucuDurumu.aktifTokenlar.set(token, {
+        const yeniOturum = {
           ogrNo: ogr.ogrNo,
           adSoyad: ogr.adSoyad,
           sinavId: aktifSinavId,
@@ -2148,9 +2191,11 @@ export default {
           sorular: oturumSorulari,
           bitisMs,
           cevaplar: {},
-          bitti: false
-        });
-        await kaydetSistemAnahtariD1(env, 'aktif_tokenlar', Array.from(sunucuDurumu.aktifTokenlar.entries()));
+          bitti: false,
+          baslamaMs: Date.now()
+        };
+        sunucuDurumu.aktifTokenlar.set(token, yeniOturum);
+        await kaydetOgrenciOturumuD1(env, token, yeniOturum);
         if (env && env.SINAV_DB) {
           try {
             const tokenHash = Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM');
@@ -2170,6 +2215,7 @@ export default {
           bitisMs,
           soruSayisi: istemciSorulari.length,
           maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
+          tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
           sorular: istemciSorulari
         });
       } catch (err) {
@@ -2233,11 +2279,19 @@ export default {
           return gonderJson(409, { hata: 'Kilitlenmiş soruya geri dönülemez ve yanıt değiştirilemez.' });
         }
 
+        const cevapMs = Date.now();
+        if (env && env.SINAV_DB) {
+          await hazirlaCevapTablosu(env);
+          const yazim = await env.SINAV_DB.prepare('INSERT OR IGNORE INTO ogrenci_cevaplari (token_hash, soru_id, secim, zaman_ms) VALUES (?1, ?2, ?3, ?4)')
+            .bind(Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM'), kanonikSoruId, secim, cevapMs).run();
+          if (yazim && yazim.meta && yazim.meta.changes === 0) {
+            return gonderJson(409, { hata: 'Kilitlenmiş soruya geri dönülemez ve yanıt değiştirilemez.' });
+          }
+        }
         oturum.cevaplar[kanonikSoruId] = secim;
         // Zaman izi: her sorunun cevaplandığı an (aynı saniyelerde aynı cevaplar kopya analizine girer)
         if (!oturum.cevapZamanlari || typeof oturum.cevapZamanlari !== 'object') oturum.cevapZamanlari = {};
-        oturum.cevapZamanlari[kanonikSoruId] = Date.now();
-        await kaydetSistemAnahtariD1(env, 'aktif_tokenlar', Array.from(sunucuDurumu.aktifTokenlar.entries()));
+        oturum.cevapZamanlari[kanonikSoruId] = cevapMs;
         return gonderJson(200, { kaydedildi: true, soruId: kanonikSoruId });
       } catch (err) {
         return gonderJson(400, { hata: err.message });
@@ -2265,6 +2319,7 @@ export default {
           return gonderJson(409, { hata: 'Bu sınav oturumu zaten teslim edilmiş.' });
         }
 
+        await birlestirOturumCevaplariD1(env, token, oturum);
         oturum.bitti = true;
         oturum.teslimZamani = new Date().toISOString();
 
@@ -2349,8 +2404,22 @@ export default {
         oturum.puan = puan;
         oturum.dogruSayisi = dogruSayisi;
         oturum.teslimKodu = teslimKodu;
+
+        // Öğretmen için ortak sıra + asıl şık harfi: her öğrencinin karışık sırası/şıkları ortak sınav sırasına çevrilir
+        // (kopya ve soru analizi aynı soruyu aynı harfle karşılaştırsın)
+        const kanonSira = new Map((sunucuDurumu.aktifSinav.sorular || []).map((q, i) => [String(q.id || `S-${i + 1}`), i]));
+        const soruById = new Map(sinavSorulari.map((q, i) => [String(q.id || `S-${i + 1}`), q]));
+        const kanonla = (liste) => liste.slice()
+          .sort((a, b) => (kanonSira.has(a.soruId) ? kanonSira.get(a.soruId) : 1e6) - (kanonSira.has(b.soruId) ? kanonSira.get(b.soruId) : 1e6))
+          .map((x, i) => {
+            const q = soruById.get(x.soruId);
+            const harita = q && q.secenekHaritasi;
+            const orj = (v) => (harita && v && harita[v]) ? harita[v] : v;
+            return Object.assign({}, x, { soruNo: i + 1, verilen: orj(x.verilen), dogruCevap: orj(x.dogruCevap) });
+          });
+        oturum.sonuc = { puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs: Date.now() };
         const manuelDegerlendirmeBekliyor = klasikDetay.length > 0;
-        await kaydetSistemAnahtariD1(env, 'aktif_tokenlar', Array.from(sunucuDurumu.aktifTokenlar.entries()));
+        await kaydetOgrenciOturumuD1(env, token, oturum);
         if (env && env.SINAV_DB) {
           try {
             const tokenHash = Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM');
@@ -2422,6 +2491,39 @@ export default {
     }
 
     /* Öğretmen: online sınav zaman izi analizi (aynı soruları çok yakın anlarda aynı cevapla işaretleyenler) */
+    if (metot === 'GET' && yol === '/api/online-sonuclar') {
+      const token = cozHocaTokenIstekten(request, null, urlNesne);
+      if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(401, { hata: 'Öğretmen oturumu gerekli.' });
+      if (env && env.SINAV_DB) { sistemDurumuOnbellek.delete(env.SINAV_DB); await yukleSistemDurumuD1(env); }
+      const s0 = sunucuDurumu.aktifSinav || {};
+      const sayilar = new Map();
+      if (env && env.SINAV_DB) {
+        try {
+          await hazirlaCevapTablosu(env);
+          const r = await env.SINAV_DB.prepare('SELECT token_hash, COUNT(*) AS n FROM ogrenci_cevaplari GROUP BY token_hash').all();
+          ((r && r.results) || []).forEach((x) => sayilar.set(x.token_hash, Number(x.n) || 0));
+        } catch (_) {}
+      }
+      const simdi = Date.now();
+      const liste = [];
+      for (const [tok, ot] of sunucuDurumu.aktifTokenlar.entries()) {
+        if (!ot || ot.sinavId !== s0.sinavId || (ot.sinavSurumId || 'SURUM-BASLANGIC-1') !== (s0.sinavSurumId || 'SURUM-BASLANGIC-1')) continue;
+        const ihk = await okuSinavIhlalKaydi(env, tok);
+        const cevaplanan = sayilar.has(Cekirdek.uretDelilLogHash(tok, 'OGR-OTURUM')) ? sayilar.get(Cekirdek.uretDelilLogHash(tok, 'OGR-OTURUM')) : Object.keys(ot.cevaplar || {}).length;
+        const durumKodu = ot.bitti ? 'teslim' : (simdi > ot.bitisMs ? 'sure-doldu' : (ihk && ihk.kilitli ? 'ihlal-kilidi' : 'sinavda'));
+        liste.push(Object.assign({
+          ogrNo: ot.ogrNo, adSoyad: ot.adSoyad, sinavId: ot.sinavId, durum: durumKodu, cevaplanan,
+          soruSayisi: Array.isArray(ot.sorular) ? ot.sorular.length : 0, ihlalSayisi: Number(ihk && ihk.ihlalSayisi) || 0,
+          yenidenBaglanma: Number(ot.yenidenBaglanma) || 0, baslamaMs: Number(ot.baslamaMs) || 0, bitisMs: ot.bitisMs
+        }, ot.sonuc || {}));
+      }
+      liste.sort((a, b) => String(a.ogrNo).localeCompare(String(b.ogrNo)));
+      const teslimler = liste.filter((o) => o.durum === 'teslim' && Array.isArray(o.testDetay)).map((o) => ({ ogrNo: o.ogrNo, adSoyad: o.adSoyad, grup: 'A', dyDetay: o.dyDetay || [], testDetay: o.testDetay || [] }));
+      let kopyaCiftleri = [];
+      try { kopyaCiftleri = Cekirdek.tespitEtKopyaBenzerlikCiftleri(teslimler).slice(0, 30).map((c) => ({ ogrenci1No: c.ogrenci1No, ogrenci1Ad: c.ogrenci1Ad, ogrenci2No: c.ogrenci2No, ogrenci2Ad: c.ogrenci2Ad, benzerlikYuzde: c.benzerlikYuzde, ortakYanlisSayisi: c.ortakYanlisSayisi, riskSeviyesi: c.riskSeviyesi || '' })); } catch (_) {}
+      return gonderJson(200, { sinavId: s0.sinavId || '', baslik: s0.baslik || '', aktif: Boolean(s0.aktif), oturumlar: liste, kopyaCiftleri });
+    }
+
     if (metot === 'GET' && yol === '/api/online-zaman-analizi') {
       const token = cozHocaTokenIstekten(request, null, urlNesne);
       if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(401, { hata: 'Öğretmen oturumu gerekli.' });

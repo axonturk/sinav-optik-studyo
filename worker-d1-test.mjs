@@ -13,7 +13,7 @@ const D1 = {
   prepare(sql) {
     const yap = (args) => ({
       bind: (...a) => yap(a),
-      run: async () => { db.prepare(sql).run(...args); return { success: true }; },
+      run: async () => { const r = db.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; },
       first: async () => db.prepare(sql).get(...args) || null,
       all: async () => ({ results: db.prepare(sql).all(...args) })
     });
@@ -108,5 +108,39 @@ kontrol('D1: itiraz kaydedilir ve öğretmenin listesinde görünür', itz.kod =
 const geriD1 = await istek(B, '/api/sonuc-yayinla', { sinavId: 'KS-D1', geriAl: true }, HB);
 const sonraD1 = await istek(A, '/api/ogrenci/sonuclarim', { ogrNo: '2023104015', girisToken: ogrGiris.v.girisToken });
 kontrol('D1: geri alınınca öğrenci sonucu görmez', geriD1.kod === 200 && (sonraD1.v.sonuclar || []).length === 0, JSON.stringify(sonraD1.v));
+
+// ── Online sınav sağlamlığı: cevap kaybı yok, kaldığı yerden devam, öğretmene canlı sonuç ──
+const gOn = await istek(A, '/api/ogrenci-hesap/giris', { ogrNo: '2023104015', sifre });
+const otOn = await istek(B, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gOn.v.girisToken });
+const TOK = otOn.v.token;
+const sorularOn = otOn.v.sorular || [];
+const secimYap = (q) => (q.tur === 'dy' ? 'D' : 'A');
+const yarim = Math.floor(sorularOn.length / 2);
+// İlk yarı: cevaplar AYNI ANDA iki kopyaya dağıtılır (eski toplu kayıtta son yazan öncekileri siliyordu)
+const ilk = await Promise.all(sorularOn.slice(0, yarim).map((q, i) => istek(i % 2 ? A : B, '/api/ogrenci-cevap', { token: TOK, soruId: q.id, secim: secimYap(q) }, { authorization: `Bearer ${TOK}` })));
+kontrol('D1: eş zamanlı cevaplar (iki kopya) kabul edildi', ilk.every((r) => r.kod === 200), JSON.stringify(ilk.map((r) => r.kod)));
+const satirSayisi = db.prepare('SELECT COUNT(*) AS n FROM ogrenci_cevaplari').get().n;
+kontrol('D1: her cevap kendi satırında (kayıp yok)', Number(satirSayisi) === yarim, `${satirSayisi}/${yarim}`);
+const tekrar = await istek(A, '/api/ogrenci-cevap', { token: TOK, soruId: sorularOn[0].id, secim: secimYap(sorularOn[0]) }, { authorization: `Bearer ${TOK}` });
+kontrol('D1: aynı soruya ikinci cevap reddedilir (409)', tekrar.kod === 409, String(tekrar.kod));
+// Sekme kapandı: oturum anahtarı yok, numara + şifreyle başka kopyadan yeniden girer
+const devam = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gOn.v.girisToken });
+kontrol('D1: şifreyle giren öğrenci kendi sınavına döner; önceki cevaplar kilitli, süre aynı', devam.kod === 200 && devam.v.mevcutOturumDevam === true && devam.v.token === TOK && (devam.v.kilitliSoruIdleri || []).length === yarim && devam.v.bitisMs === otOn.v.bitisMs, JSON.stringify(devam.v).slice(0, 200));
+const sifresiz = await istek(B, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya' });
+kontrol('D1: şifresiz devralma yine reddedilir', sifresiz.kod === 401 || sifresiz.kod === 409, String(sifresiz.kod));
+const kalanlar = await Promise.all(sorularOn.slice(yarim).map((q, i) => istek(i % 2 ? B : A, '/api/ogrenci-cevap', { token: TOK, soruId: q.id, secim: secimYap(q) }, { authorization: `Bearer ${TOK}` })));
+kontrol('D1: kalan cevaplar kabul edildi', kalanlar.every((r) => r.kod === 200), JSON.stringify(kalanlar.map((r) => r.kod)));
+// Canlı liste: sınavda, cevaplanan = soru sayısı
+const canli = await istek(B, '/api/online-sonuclar', undefined, HB);
+const benCanli = (canli.v.oturumlar || []).find((o) => o.ogrNo === '2023104015');
+kontrol('D1: öğretmen canlı listede öğrenciyi "sınavda" ve cevap sayısıyla görür', canli.kod === 200 && benCanli && benCanli.durum === 'sinavda' && benCanli.cevaplanan === sorularOn.length && benCanli.yenidenBaglanma >= 1, JSON.stringify(benCanli).slice(0, 200));
+const bitir = await istek(A, '/api/ogrenci-sinav-bitir', { token: TOK }, { authorization: `Bearer ${TOK}` });
+const verilenSayi = [...(bitir.v.dyDetay || []), ...(bitir.v.testDetay || [])].filter((x) => x.verilen).length;
+kontrol('D1: teslimde bütün cevaplar puana girer (boş yok)', bitir.kod === 200 && verilenSayi === sorularOn.filter((q) => q.tur !== 'klasik').length, `${verilenSayi}/${sorularOn.length}`);
+const son = await istek(B, '/api/online-sonuclar', undefined, HB);
+const benSon = (son.v.oturumlar || []).find((o) => o.ogrNo === '2023104015');
+kontrol('D1: öğretmen listesinde "teslim", puan ve ortak sıradaki ayrıntı', benSon && benSon.durum === 'teslim' && benSon.puan === bitir.v.puan && Array.isArray(benSon.testDetay) && benSon.testDetay.every((x, i) => x.soruNo === i + 1) && Array.isArray(son.v.kopyaCiftleri), JSON.stringify(benSon).slice(0, 200));
+const izinsizListe = await istek(A, '/api/online-sonuclar');
+kontrol('D1: online sonuç listesi öğretmene özel (401)', izinsizListe.kod === 401);
 console.log(hata === 0 ? '\n=== WORKER + D1: TÜM KONTROLLER GEÇTİ ===' : `\n=== WORKER + D1: ${hata} HATA ===`);
 process.exit(hata ? 1 : 0);

@@ -1247,6 +1247,7 @@ function istekIsleyici(req, res) {
           salonSirri: (sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.salonSirri && sunucuDurumu.aktifSinav.sinavId === String(sinav.sinavId || sinav.kod || 'SINAV-2026-GUZ').slice(0, 80)) ? sunucuDurumu.aktifSinav.salonSirri : Cekirdek.uretSinavGizliAnahtari(),
           izinliAg: String(sinav.izinliAg || '').trim().slice(0, 300),
           sebZorunlu: Boolean(sinav.sebZorunlu),
+          tamEkranZorunlu: sinav.tamEkranZorunlu !== false,
           kisiyeOzel: sinav.kisiyeOzel !== false,
           geriDonusKilit: sinav.geriDonusKilit !== false,
           havuzSorulari: Array.isArray(sinav.havuzSorulari) && sinav.havuzSorulari.length > 0
@@ -1376,7 +1377,7 @@ function istekIsleyici(req, res) {
   if (req.method === 'POST' && /^\/api\/ogrenci-hesap\/(durum|kayit-baslat|kayit-onayla|giris|sifre-sifirla-baslat|sifre-sifirla-onayla)$/.test(yol)) {
     const eylem = yol.split('/').pop();
     const ip = istemciIpAl(req);
-    const genelSinir = kontrolHizSiniri(`ogr-hesap:${ip}`, 120, 15 * 60 * 1000);
+    const genelSinir = kontrolHizSiniri(`ogr-hesap:${ip}`, 600, 15 * 60 * 1000);
     if (!genelSinir.izinli) {
       return gonderJson(res, 429, { hata: 'Çok fazla istek. Biraz sonra tekrar deneyin.' }, { 'Retry-After': String(genelSinir.tekrarSn) });
     }
@@ -1504,13 +1505,16 @@ function istekIsleyici(req, res) {
               Cekirdek.sabitSureliEsitMi(gelenKurtarmaHash, mevcutOt.kurtarmaAnahtariHash)
             );
             const tokenEslesir = Boolean(gelenToken && Cekirdek.sabitSureliEsitMi(gelenToken, mevcutToken));
-            if ((gelenKurtarma && !kurtarmaEslesir) || (gelenToken && !tokenEslesir) || (!kurtarmaEslesir && !tokenEslesir)) {
+            // Numara + şifreyle giriş yapmış öğrenci kendi açık sınavına (sekme/telefon kapandıysa, başka cihazdan da) döner
+            const hesapDogrulandi = ogrenciHesabiZorunluMu() && ogrenciGirisTokenDogrula(String(govde.girisToken || ''), ogr.ogrNo);
+            if (!hesapDogrulandi && ((gelenKurtarma && !kurtarmaEslesir) || (gelenToken && !tokenEslesir) || (!kurtarmaEslesir && !tokenEslesir))) {
               return gonderJson(res, 409, {
                 hata: 'Bu öğrenci numarası için başka bir cihazda/oturumda aktif bir sınav oturumu devam etmektedir. Oturum devralma reddedildi (409 Conflict).',
                 oturumCakismasi: true
               });
             }
             const mevcutSorular = hazirlaIstemciSorulari(mevcutOt.sorular || sunucuDurumu.aktifSinav.sorular);
+            mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
             return gonderJson(res, 200, {
               token: mevcutToken,
               ogrNo: mevcutOt.ogrNo,
@@ -1519,6 +1523,8 @@ function istekIsleyici(req, res) {
               soruSayisi: mevcutSorular.length,
               sorular: mevcutSorular,
               kilitliSoruIdleri: Object.keys(mevcutOt.cevaplar || {}),
+              maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
+              tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
               mevcutOturumDevam: true
             });
           }
@@ -1563,7 +1569,8 @@ function istekIsleyici(req, res) {
           sorular: oturumSorulari,
           bitisMs,
           cevaplar: {},
-          bitti: false
+          bitti: false,
+          baslamaMs: Date.now()
         });
 
         return gonderJson(res, 200, {
@@ -1574,6 +1581,7 @@ function istekIsleyici(req, res) {
           bitisMs,
           soruSayisi: istemciSorulari.length,
           maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
+          tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
           sorular: istemciSorulari
         });
       })
@@ -1752,6 +1760,19 @@ function istekIsleyici(req, res) {
         oturum.puan = puan;
         oturum.dogruSayisi = dogruSayisi;
         oturum.teslimKodu = teslimKodu;
+        // Öğretmen için ortak sıra + asıl şık harfi: her öğrencinin karışık sırası/şıkları ortak sınav sırasına çevrilir
+        // (kopya ve soru analizi aynı soruyu aynı harfle karşılaştırsın)
+        const kanonSira = new Map((sunucuDurumu.aktifSinav.sorular || []).map((q, i) => [String(q.id || `S-${i + 1}`), i]));
+        const soruById = new Map(sinavSorulari.map((q, i) => [String(q.id || `S-${i + 1}`), q]));
+        const kanonla = (liste) => liste.slice()
+          .sort((a, b) => (kanonSira.has(a.soruId) ? kanonSira.get(a.soruId) : 1e6) - (kanonSira.has(b.soruId) ? kanonSira.get(b.soruId) : 1e6))
+          .map((x, i) => {
+            const q = soruById.get(x.soruId);
+            const harita = q && q.secenekHaritasi;
+            const orj = (v) => (harita && v && harita[v]) ? harita[v] : v;
+            return Object.assign({}, x, { soruNo: i + 1, verilen: orj(x.verilen), dogruCevap: orj(x.dogruCevap) });
+          });
+        oturum.sonuc = { puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs: Date.now() };
         const manuelDegerlendirmeBekliyor = klasikDetay.length > 0;
 
         return gonderJson(res, 200, {
@@ -1803,6 +1824,29 @@ function istekIsleyici(req, res) {
     if (!s0.degisenSalonKodu || !s0.salonSirri) return gonderJson(res, 200, { aktif: false });
     const simdi = Date.now();
     return gonderJson(res, 200, { aktif: true, kod: Cekirdek.uretDegisenSalonKodu(s0.salonSirri, simdi), kalanSn: 60 - Math.floor(simdi / 1000) % 60, baslik: s0.baslik || '' });
+  }
+
+  if (req.method === 'GET' && yol === '/api/online-sonuclar') {
+    const token = cozHocaTokenIstekten(req, null, urlNesne);
+    if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(res, 401, { hata: 'Öğretmen oturumu gerekli.' });
+    const s0 = sunucuDurumu.aktifSinav || {};
+    const simdi = Date.now();
+    const liste = [];
+    for (const [tok, ot] of sunucuDurumu.aktifTokenlar.entries()) {
+      if (!ot || ot.sinavId !== s0.sinavId || (ot.sinavSurumId || 'SURUM-BASLANGIC-1') !== (s0.sinavSurumId || 'SURUM-BASLANGIC-1')) continue;
+      const ihk = okuSinavIhlalKaydi(tok);
+      const durumKodu = ot.bitti ? 'teslim' : (simdi > ot.bitisMs ? 'sure-doldu' : (ihk && ihk.kilitli ? 'ihlal-kilidi' : 'sinavda'));
+      liste.push(Object.assign({
+        ogrNo: ot.ogrNo, adSoyad: ot.adSoyad, sinavId: ot.sinavId, durum: durumKodu, cevaplanan: Object.keys(ot.cevaplar || {}).length,
+        soruSayisi: Array.isArray(ot.sorular) ? ot.sorular.length : 0, ihlalSayisi: Number(ihk && ihk.ihlalSayisi) || 0,
+        yenidenBaglanma: Number(ot.yenidenBaglanma) || 0, baslamaMs: Number(ot.baslamaMs) || 0, bitisMs: ot.bitisMs
+      }, ot.sonuc || {}));
+    }
+    liste.sort((a, b) => String(a.ogrNo).localeCompare(String(b.ogrNo)));
+    const teslimler = liste.filter((o) => o.durum === 'teslim' && Array.isArray(o.testDetay)).map((o) => ({ ogrNo: o.ogrNo, adSoyad: o.adSoyad, grup: 'A', dyDetay: o.dyDetay || [], testDetay: o.testDetay || [] }));
+    let kopyaCiftleri = [];
+    try { kopyaCiftleri = Cekirdek.tespitEtKopyaBenzerlikCiftleri(teslimler).slice(0, 30).map((c) => ({ ogrenci1No: c.ogrenci1No, ogrenci1Ad: c.ogrenci1Ad, ogrenci2No: c.ogrenci2No, ogrenci2Ad: c.ogrenci2Ad, benzerlikYuzde: c.benzerlikYuzde, ortakYanlisSayisi: c.ortakYanlisSayisi, riskSeviyesi: c.riskSeviyesi || '' })); } catch (_) {}
+    return gonderJson(res, 200, { sinavId: s0.sinavId || '', baslik: s0.baslik || '', aktif: Boolean(s0.aktif), oturumlar: liste, kopyaCiftleri });
   }
 
   if (req.method === 'GET' && yol === '/api/online-zaman-analizi') {
