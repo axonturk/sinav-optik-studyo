@@ -1301,6 +1301,22 @@ body.kiosk-aktif .kiosk-gizle {
   display: none !important;
 }
 
+/* Öğrenci ekranı açıkken görünmez öğretmen kabuğu yer kaplamaz (telefonda formu en alta itiyordu) */
+body.ogrenci-modu .uygulama-kabuk,
+body.ogrenci-modu #btn-hoca-giris-ac {
+  display: none !important;
+}
+/* Hesaplı öğrenci akışında alttaki ikinci "öğretmene dön" düğmesi gereksiz (üstteki çubuk yeterli) */
+#kiosk-giris-formu.kiosk-hesap-modu #btn-kiosk-cikis { display: none; }
+#kiosk-soru-icerik input[type="radio"] { width: 20px; height: 20px; vertical-align: -4px; margin-right: 6px; }
+#kiosk-soru-icerik label { padding: 6px 4px; cursor: pointer; }
+.kiosk-bitis-kart { text-align: center; padding: 1rem 0.5rem; }
+.kiosk-bitis-kart h3 { margin: 0 0 0.5rem; font-size: var(--yazi-lg); }
+.kiosk-bitis-kart.tur-ihlal h3 { color: var(--tehlike); }
+.kiosk-bitis-kart.tur-sure h3 { color: var(--uyari); }
+.kiosk-bitis-kart.tur-normal h3 { color: var(--basari); }
+.kiosk-bitis-fis { margin-top: 0.6rem; font-family: var(--font-mono); font-size: 0.78rem; padding: 6px 10px; border: 1px dashed var(--kenar-koyu); border-radius: 6px; display: inline-block; word-break: break-all; }
+
 .kiosk-ekran {
   max-width: 820px;
   margin: 1.5rem auto;

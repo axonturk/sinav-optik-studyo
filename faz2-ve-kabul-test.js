@@ -562,7 +562,7 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
       }));
       kontrol(
         'P0 Kiosk 403 Teslim Reddi: Ekranda "Güvenle Tamamlandı", sahte puan veya #TESLIM fişi ÜRETİLMEZ; hoca tablosuna düşmez',
-        !durum403Bitir.icerik.includes('Güvenle Tamamlandı') &&
+        !/teslim edildi|Güvenle Tamamlandı/.test(durum403Bitir.icerik) &&
           !durum403Bitir.icerik.includes('#TESLIM-') &&
           !durum403Bitir.hocaTablo.includes('2026999403') &&
           durum403Bitir.token === null &&
@@ -594,7 +594,7 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
       }));
       kontrol(
         'Kiosk 503 Teslim: Sahte başarı/fiş gösterilmez ve "Teslimi Tekrar Dene" düğmesi sunulur',
-        !durum503Bitir.icerik.includes('Güvenle Tamamlandı') &&
+        !/teslim edildi|Güvenle Tamamlandı/.test(durum503Bitir.icerik) &&
           !durum503Bitir.icerik.includes('#TESLIM-') &&
           !durum503Bitir.hocaTablo.includes('2026999503') &&
           durum503Bitir.tekrarBtnVar,
@@ -615,14 +615,15 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
       });
       kontrol(
         'Kiosk 503 -> 200 Yeniden Teslim: Sunucu onayından sonra 100 puan ve birebir aynı #TESLIM fişi hem öğrencide hem hoca tablosunda görünür',
-        durum200Tekrar.icerik.includes('Güvenle Tamamlandı') &&
+        durum200Tekrar.icerik.includes('teslim edildi') &&
           durum200Tekrar.icerik.includes('100') &&
           Boolean(durum200Tekrar.fis) &&
           durum200Tekrar.hocaTablo.includes(durum200Tekrar.fis),
         durum200Tekrar.fis || 'fiş yok'
       );
 
-      // Kiosk'tan çık ve eğitmen oturumuna dön
+      // Kiosk'tan çık ve eğitmen oturumuna dön (teslim fişinden önce "Çıkış yap" ile giriş ekranına dönülür)
+      if (await sayfa.$('#btn-kiosk-bitis-cikis')) { await sayfa.click('#btn-kiosk-bitis-cikis'); await bekle(200); }
       await sayfa.click('#btn-kiosk-cikis');
       await bekle(250);
       const girisModalAcik = await sayfa.$eval('#modal-hoca-giris', (el) => el.style.display === 'flex');

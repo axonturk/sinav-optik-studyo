@@ -1408,6 +1408,7 @@ function istekIsleyici(req, res) {
       erisimKoduGerekli: Boolean(s.erisimKodu) || Boolean(s.degisenSalonKodu),
       degisenSalonKodu: Boolean(s.degisenSalonKodu),
       maksIhlal: Math.max(0, Number(s.maksIhlal) || 0),
+      tamEkranZorunlu: s.tamEkranZorunlu !== false,
       sebZorunlu: Boolean(s.sebZorunlu),
       agKisitli: Boolean(s.izinliAg)
     });
@@ -1511,6 +1512,9 @@ function istekIsleyici(req, res) {
         if (eylem === 'giris') {
           if (r.kod === 401) kontrolHizSiniri(girisSinirAnahtar, 8);
           if (r.kod === 200) hizSiniriSifirla(girisSinirAnahtar);
+        }
+        if (r.kod === 200 && (eylem === 'kayit-onayla' || eylem === 'sifre-sifirla-onayla')) {
+          sunucuDurumu.ogrenciBekleyenKodlar = sunucuDurumu.ogrenciBekleyenKodlar.filter((k) => k.ogrNo !== ogrNo);
         }
         if (r.eposta) {
           const g = await gonderOgrenciEpostasi(r.eposta);
@@ -1629,9 +1633,11 @@ function istekIsleyici(req, res) {
             }
             const mevcutSorular = hazirlaIstemciSorulari(mevcutOt.sorular || sunucuDurumu.aktifSinav.sorular);
             mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
+            let devamIhlal = okuSinavIhlalKaydi(mevcutToken);
             if (hesapDogrulandi) {
-              const kp = Cekirdek.isleSinavKopmasi(okuSinavIhlalKaydi(mevcutToken), Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+              const kp = Cekirdek.isleSinavKopmasi(devamIhlal, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
               yazSinavIhlalKaydi(mevcutToken, kp.kayit);
+              devamIhlal = kp.kayit;
             }
             return gonderJson(res, 200, {
               token: mevcutToken,
@@ -1643,6 +1649,7 @@ function istekIsleyici(req, res) {
               kilitliSoruIdleri: Object.keys(mevcutOt.cevaplar || {}),
               maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
               tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
+              ihlalSayisi: Number(devamIhlal && devamIhlal.ihlalSayisi) || 0,
               mevcutOturumDevam: true
             });
           }
@@ -1800,6 +1807,10 @@ function istekIsleyici(req, res) {
           return gonderJson(res, 409, { hata: 'Bu sınav oturumu zaten teslim edilmiş.' });
         }
 
+        if (Number(govde && govde.ihlalSayisi) > 0) {
+          const es = Cekirdek.esitleIstemciIhlalSayisi(okuSinavIhlalKaydi(token), govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+          if (es.eklenen > 0) yazSinavIhlalKaydi(token, es.kayit);
+        }
         const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = teslimEtOgrenciOturumu(token, oturum, 'ogrenci');
 
         return gonderJson(res, 200, {

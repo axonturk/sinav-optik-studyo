@@ -1,0 +1,208 @@
+/* ==========================================================================
+   AI AJAN CANLI TESTİ DÜZELTMELERİ (01.01.2027) — Chrome + puppeteer-core, 390×844 telefon
+   - Telefonda öğrenci formu en üstte (görünmez öğretmen kabuğu yer kaplamaz), yatay taşma yok
+   - Şifreden önce öğrenci adı gösterilmez; kod notu e-posta durumuna uygun
+   - Boş cevap: ilk basışta uyarı, ikinci basışta boş kaydedilir; son soruda "Teslim Et"
+   - Bitiş: fiş üstte, kurallar/"Sınava Başla"/sayaç gizli, oturum bu cihazda kapanır, "Çıkış yap"
+   - Teslim edilmiş sınavda yeniden girişte "Teslim edildi", "Sınava Başla" gizli
+   - Sunucu: kullanılan kod listeden düşer; istemcinin saydığı ihlal eksikse eklenir; devamda ihlal sayısı gelir
+   - Toplu soru: "192.168..." gibi sayıyla başlayan metin bozulmaz
+   Çalıştırma: node ajan-testi-duzeltme-test.js
+   ========================================================================== */
+'use strict';
+process.env.SINAV_OGRENCI_HESAP_ZORUNLU = '1';
+delete process.env.RESEND_API_KEY;
+const fs = require('fs');
+const puppeteer = require('puppeteer-core');
+const C = require('./guvenlik-ve-veri.js');
+const { baslatSunucu } = require('./server.js');
+
+const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe']
+  .find((p) => fs.existsSync(p));
+const bekle = (ms) => new Promise((r) => setTimeout(r, ms));
+let gecen = 0;
+let hata = 0;
+function kontrol(ad, kosul, detay = '') {
+  if (kosul) gecen++; else hata++;
+  console.log(`  ${kosul ? '✓' : '✗ HATA'} ${ad}${detay && (!kosul || process.env.AYRINTI) ? ` — ${detay}` : ''}`);
+}
+
+(async () => {
+  console.log('=== AJAN TESTİ DÜZELTMELERİ ===');
+
+  // ── 1) Çekirdek (saf fonksiyonlar) ──
+  const sorular = C.metindenSorulariAyikla('1. [DY] [ÖÇ-3] 192.168.1.0/24 ağında 254 adres vardır. (D)\n2. [ÖÇ-1] 10.0.0.1 hangi sınıftır?\nA) A  B) B  C) C  D) D  E) E\nCevap: A', 'd1');
+  kontrol('Toplu soru: sayıyla başlayan metin bozulmaz (numara tek kez silinir)',
+    sorular.length === 2 && sorular[0].metin.startsWith('192.168.1.0/24') && sorular[1].metin.startsWith('10.0.0.1'), JSON.stringify(sorular.map((q) => q.metin)));
+  const ik = C.esitleIstemciIhlalSayisi({ ihlalSayisi: 2 }, 3, Date.now(), 3);
+  kontrol('İhlal eşitleme: sunucu 2, öğrenci ekranı 3 → 3 olur ve sınır dolunca kilitlenir', ik.eklenen === 1 && ik.kayit.ihlalSayisi === 3 && ik.kayit.kilitli === true, JSON.stringify(ik));
+  const ik2 = C.esitleIstemciIhlalSayisi({ ihlalSayisi: 3 }, 1, Date.now(), 0);
+  kontrol('İhlal eşitleme yalnız artırır (öğrenci ekranı düşük sayı bildirse de azalmaz)', ik2.eklenen === 0 && ik2.kayit.ihlalSayisi === 3);
+  const ik3 = C.esitleIstemciIhlalSayisi({}, 9999, Date.now(), 0);
+  kontrol('İhlal eşitlemede üst sınır 50 (şişirme önlenir)', ik3.kayit.ihlalSayisi === 50);
+
+  const server = await baslatSunucu(0);
+  const taban = `http://127.0.0.1:${server.address().port}`;
+  const api = async (yol, govde, ekBaslik = {}) => {
+    const y = await fetch(taban + yol, {
+      method: govde === undefined ? 'GET' : 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, ekBaslik),
+      body: govde === undefined ? undefined : JSON.stringify(govde)
+    });
+    let v = {};
+    try { v = await y.json(); } catch (_) {}
+    return { kod: y.status, v };
+  };
+  const tarayici = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+  try {
+    const hoca = await api('/api/hoca-giris', { kullaniciAdi: 'hoca', sifre: 'Demo!Hoca2026' });
+    const hb = { Authorization: `Bearer ${hoca.v.token}` };
+    const kodlar = async () => ((await api('/api/ogrenci-hesap/hoca-liste', undefined, hb)).v.bekleyenKodlar || []);
+    const hesapAc = async (ogrNo, sifre) => {
+      await api('/api/ogrenci-hesap/kayit-baslat', { ogrNo, eposta: `ogr${ogrNo}@deneme.edu.tr`, telefon: '0555 000 00 00', sifre, sifreTekrar: sifre });
+      const k = (await kodlar()).find((x) => x.ogrNo === ogrNo);
+      const r = await api('/api/ogrenci-hesap/kayit-onayla', { ogrNo, kod: k ? k.kod : '' });
+      return r.v.girisToken;
+    };
+
+    // ── 2) Sunucu ──
+    const durumA = await api('/api/ogrenci-hesap/durum', { ogrNo: '2023104024' });
+    kontrol('Şifreden önce öğrenci adı (baş harf bile) dönmez', durumA.kod === 200 && durumA.v.adMaske === undefined, JSON.stringify(durumA.v));
+    const sd = await api('/api/online-sinav-durum');
+    kontrol('Sınav durumu tam ekran ayarını bildirir (kurallar ekranı buna göre)', typeof sd.v.tamEkranZorunlu === 'boolean', JSON.stringify(sd.v));
+
+    const gt = await hesapAc('2023104024', 'Ajan.Test2027');
+    kontrol('Kullanılan doğrulama kodu öğretmen listesinden düşer', Boolean(gt) && !(await kodlar()).some((x) => x.ogrNo === '2023104024'));
+    const bas = await api('/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gt });
+    const tok = bas.v.token;
+    await api('/api/kiosk-log-kaydet', { token: tok, olayTuru: 'IHLAL_SEKME_UYGULAMA', aciklama: 'test' }, { Authorization: `Bearer ${tok}` });
+    const devam = await api('/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gt });
+    kontrol('Kaldığı yerden dönen öğrenci sunucudaki ihlal sayısıyla devam eder', devam.kod === 200 && devam.v.mevcutOturumDevam === true && devam.v.ihlalSayisi === 1, JSON.stringify({ k: devam.kod, i: devam.v.ihlalSayisi }));
+    const bit = await api('/api/ogrenci-sinav-bitir', { token: tok, ogrNo: '2023104024', bitisDurumu: 'Tamamlandı', ihlalSayisi: 3 }, { Authorization: `Bearer ${tok}` });
+    const liste = await api('/api/online-sonuclar', undefined, hb);
+    const satir = (liste.v.oturumlar || []).find((o) => o.ogrNo === '2023104024');
+    kontrol('Öğretmen listesindeki ihlal, öğrenci ekranındaki sayıyla aynı (son ihlal teslimle yarışsa da)', bit.kod === 200 && satir && satir.ihlalSayisi === 3, JSON.stringify({ b: bit.kod, s: satir && satir.ihlalSayisi }));
+
+    // ── 3) Öğrenci ekranı (telefon) ──
+    const SIFRE = 'Ajan.Test2028';
+    const ctx = await tarayici.createBrowserContext();
+    const s = await ctx.newPage();
+    await s.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const sayfaHata = [];
+    s.on('pageerror', (e) => sayfaHata.push(e.message));
+    s.on('dialog', async (d) => { sayfaHata.push(`dialog: ${d.message()}`); await d.dismiss(); });
+    const gorunur = (sel) => s.evaluate((q) => { const e = document.querySelector(q); return Boolean(e && e.offsetParent !== null && !e.hidden); }, sel);
+    const metin = (sel) => s.evaluate((q) => ((document.querySelector(q) || {}).textContent || '').replace(/\s+/g, ' ').trim(), sel);
+    await s.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(700);
+    const yer = await s.evaluate(() => ({
+      ust: Math.round(document.getElementById('kiosk-sinav-alani').getBoundingClientRect().top + window.scrollY),
+      genislik: document.documentElement.scrollWidth,
+      hocaDugme: (() => { const b = document.getElementById('btn-hoca-giris-ac'); return Boolean(b && b.offsetParent !== null); })()
+    }));
+    kontrol('Telefonda öğrenci ekranı en üstte başlar (üstte boş alan yok)', yer.ust < 80, JSON.stringify(yer));
+    kontrol('Telefonda yatay taşma yok', yer.genislik <= 390, JSON.stringify(yer));
+    kontrol('Öğrenci ekranında yüzen "Eğitmen" düğmesi görünmez', !yer.hocaDugme);
+
+    await s.type('#kiosk-h-ogr-no', '2023104015');
+    await s.click('#btn-kiosk-h-devam');
+    await bekle(600);
+    const kayitMetni = await metin('#kiosk-h-adim-kayit p');
+    kontrol('İlk giriş ekranında ad yok, kodu öğretmenin vereceği yazıyor', !/Zeynep|Z\./.test(kayitMetni) && /öğretmenin/.test(kayitMetni), kayitMetni);
+    await s.type('#kiosk-h-eposta', 'ogr2023104015@deneme.edu.tr');
+    await s.type('#kiosk-h-telefon', '0555 000 11 22');
+    await s.type('#kiosk-h-sifre-1', SIFRE);
+    await s.type('#kiosk-h-sifre-2', SIFRE);
+    await s.click('#btn-kiosk-h-kod-gonder');
+    await bekle(700);
+    const k15 = (await kodlar()).find((x) => x.ogrNo === '2023104015');
+    await s.type('#kiosk-h-kod', k15 ? k15.kod : '');
+    await s.click('#btn-kiosk-h-onayla');
+    await bekle(900);
+    kontrol('Kurallarda örnek sınavın değeri yerine gerçek kural görünür', !/yükleniyor/.test(await metin('#kiosk-dinamik-ihlal-kurali')), await metin('#kiosk-dinamik-ihlal-kurali'));
+    await s.click('#kiosk-okudum-onay');
+    await s.click('#btn-kiosk-oturum-baslat');
+    await bekle(1500);
+    kontrol('Sınav başladı', await gorunur('#kiosk-soru-sahne'), await metin('#kiosk-hata-kutu'));
+    kontrol('Tek ihlal etiketi ("İhlal: …")', /^İhlal: 0/.test(await metin('#kiosk-ihlal-sayac')), await metin('#kiosk-ihlal-sayac'));
+    kontrol('Süre etiketi yuvarlanmış dakika göstermez', (await metin('#kiosk-sakin-sure-etiket')) === 'Kalan Süre:', await metin('#kiosk-sakin-sure-etiket'));
+    kontrol('Sınav sırasında öğretmen geçiş çubuğu gizli', !(await gorunur('#kiosk-ortak-giris-bar')));
+    // Telefonu yan çevirmek (dikey → yatay → dikey) ekran bölme ihlali sayılmaz
+    await s.setViewport({ width: 844, height: 360, isMobile: true, hasTouch: true });
+    await bekle(400);
+    await s.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await bekle(400);
+    kontrol('Telefonu yan çevirmek ihlal sayılmaz', /^İhlal: 0/.test(await metin('#kiosk-ihlal-sayac')) && !(await gorunur('#kiosk-karantina-perdesi')), await metin('#kiosk-ihlal-sayac'));
+
+    // Boş cevap: ilk basış uyarır ve ilerlemez
+    const sayac1 = await metin('#kiosk-soru-sayac');
+    await s.click('#btn-kiosk-cevap-kilitle');
+    await bekle(300);
+    const bosDugme = await metin('#btn-kiosk-cevap-kilitle');
+    kontrol('Boş cevapta ilk basış ilerlemez, uyarı ve "Boş bırak" düğmesi çıkar',
+      (await metin('#kiosk-soru-sayac')) === sayac1 && /Boş bırak/.test(bosDugme) && /işaretlemedin/.test(await metin('#kiosk-ihlal-uyari-kutusu')), `${sayac1} | ${bosDugme}`);
+    await s.click('input[name="kiosk-secim"]');
+    await bekle(150);
+    kontrol('Seçenek işaretlenince uyarı kalkar, düğme normale döner', /Yanıtı Kaydet/.test(await metin('#btn-kiosk-cevap-kilitle')) && !(await gorunur('#kiosk-ihlal-uyari-kutusu')));
+    await s.evaluate(() => { document.querySelectorAll('input[name="kiosk-secim"]').forEach((i) => { i.checked = false; }); });
+    await s.click('#btn-kiosk-cevap-kilitle');
+    await bekle(200);
+    await s.click('#btn-kiosk-cevap-kilitle');
+    await bekle(900);
+    kontrol('İkinci basışta boş kaydedilip sonraki soruya geçilir', /Soru 2 \//.test(await metin('#kiosk-soru-sayac')), await metin('#kiosk-soru-sayac'));
+
+    // Kalan soruları cevapla; son soruda düğme "Teslim Et"
+    let sonDugme = '';
+    for (let i = 0; i < 30; i++) {
+      const m = /Soru (\d+) \/ (\d+)/.exec(await metin('#kiosk-soru-sayac'));
+      if (!m || !(await gorunur('#btn-kiosk-cevap-kilitle'))) break;
+      if (m[1] === m[2]) sonDugme = await metin('#btn-kiosk-cevap-kilitle');
+      await s.click('input[name="kiosk-secim"]');
+      await s.click('#btn-kiosk-cevap-kilitle');
+      await bekle(700);
+    }
+    kontrol('Son soruda düğme "Yanıtı Kaydet ve Sınavı Teslim Et"', /Teslim Et/.test(sonDugme), sonDugme);
+    await bekle(1500);
+    const bitis = await s.evaluate(() => {
+      const g = (id) => { const e = document.getElementById(id); return Boolean(e && e.offsetParent !== null && !e.hidden); };
+      const kart = document.getElementById('kiosk-bitis-kart');
+      return {
+        kart: Boolean(kart), kartUst: kart ? Math.round(kart.getBoundingClientRect().top + window.scrollY) : -1, baslik: kart ? kart.querySelector('h3').textContent : '',
+        form: g('kiosk-giris-formu'), ustCubuk: g('kiosk-soru-ust-cubuk'), sure: g('kiosk-canli-sure-panel'), basla: g('btn-kiosk-oturum-baslat'),
+        oturumKaydi: sessionStorage.getItem('KIOSK_OGR_GIRIS_V1')
+      };
+    });
+    kontrol('Bitişte fiş kartı üstte, yeşil "teslim edildi" başlığı', bitis.kart && bitis.kartUst < 400 && /teslim edildi/.test(bitis.baslik), JSON.stringify(bitis));
+    kontrol('Bitişte kurallar/"Sınava Başla"/sayaç ve süre çubuğu gizli', !bitis.form && !bitis.ustCubuk && !bitis.sure && !bitis.basla, JSON.stringify(bitis));
+    kontrol('Bitişte öğrenci oturumu bu cihazda kapanır (yenileyen önceki öğrenciyi görmez)', bitis.oturumKaydi === null);
+    await s.click('#btn-kiosk-bitis-cikis');
+    await bekle(400);
+    kontrol('"Çıkış yap" numara ekranına döner, fiş ekranı temizlenir', await gorunur('#kiosk-h-ogr-no') && !(await gorunur('#kiosk-soru-sahne')));
+
+    // Aynı öğrenci tekrar girer: teslim edilmiş sınav "Teslim edildi", "Sınava Başla" gizli
+    await s.type('#kiosk-h-ogr-no', '2023104015');
+    await s.click('#btn-kiosk-h-devam');
+    await bekle(600);
+    const girisMetni = await metin('#kiosk-h-adim-giris p');
+    kontrol('Şifre ekranında öğrenci adı gösterilmez', !/Zeynep|Z\./.test(girisMetni), girisMetni);
+    await s.click('#btn-kiosk-h-giris');
+    await bekle(300);
+    kontrol('Boş şifre sunucuya gitmeden uyarılır', /Şifreni yaz/.test(await metin('#kiosk-h-mesaj')), await metin('#kiosk-h-mesaj'));
+    await s.type('#kiosk-h-sifre', SIFRE);
+    await s.click('#btn-kiosk-h-giris');
+    await bekle(900);
+    kontrol('Teslim edilen sınav kartta "Teslim edildi"; kurallar ve "Sınava Başla" gizli',
+      /Teslim edildi/.test(await metin('#kiosk-ogrenci-sinav-listesi')) && !(await gorunur('#btn-kiosk-oturum-baslat')) && !(await gorunur('#kiosk-uyari-ve-onay-kutusu')),
+      await metin('#kiosk-ogrenci-sinav-listesi'));
+    kontrol('Öğrenci ekranında JS hatası / uyarı penceresi yok', sayfaHata.length === 0, sayfaHata.join(' | '));
+    await ctx.close();
+  } catch (e) {
+    kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
+  } finally {
+    await tarayici.close();
+    server.close();
+  }
+  console.log(`\nSONUÇ: ${gecen} geçti, ${hata} hata`);
+  process.exit(hata ? 1 : 0);
+})();

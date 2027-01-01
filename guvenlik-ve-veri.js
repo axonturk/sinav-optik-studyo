@@ -4656,7 +4656,8 @@
         zorluk: aktifSoru.zorluk || 'Orta',
         ocKodu: ocBilesen.ocKodu,
         kazanim: ocBilesen.tamMetin,
-        metin: aktifSoru.metin.replace(/^\d+[\.\)\-]\s*/, '').trim(),
+        // Soru numarası satır okunurken zaten silindi; ikinci kez silmek "192.168..." gibi sayıyla başlayan metni bozuyordu
+        metin: aktifSoru.metin.trim(),
         siklar: aktifSoru.siklar,
         dogruHarf: aktifSoru.dogruHarf || 'A',
         dogruDY: aktifSoru.dogruDY || 'D',
@@ -7376,6 +7377,15 @@
     if (Number(maksIhlal) > 0 && k.ihlalSayisi >= Number(maksIhlal)) k.kilitli = true;
     return k;
   }
+  /* Teslimde öğrenci ekranının saydığı ihlal sunucudakinden fazlaysa (son ihlal logu teslimle yarıştı) eksik kısım eklenir.
+     Yalnız artırır: öğrencinin aleyhine olduğundan istemciye güvenmek güvenlidir. Sınır 50 (kötü niyetli şişirme). */
+  function esitleIstemciIhlalSayisi(kayit, istemciSayi, simdiMs = Date.now(), maksIhlal = 0) {
+    const k = kayit && typeof kayit === 'object' ? kayit : {};
+    const hedef = Math.min(50, Math.max(0, Math.floor(Number(istemciSayi) || 0)));
+    let eklenen = 0;
+    while ((Number(k.ihlalSayisi) || 0) < hedef) { isleSinavIhlali(k, 'IHLAL_ISTEMCI_KAYDI', simdiMs, maksIhlal); eklenen += 1; }
+    return { kayit: k, eklenen };
+  }
   /* "Buradayım" sinyali: iki sinyal arası eşikten uzunsa (sinyal engellendi / ekrandan uzun süre ayrıldı) bir ihlal sayılır */
   function isleSinavNabzi(kayit, simdiMs = Date.now(), maksIhlal = 0, esikMs = 60000) {
     const k = kayit && typeof kayit === 'object' ? kayit : {};
@@ -8213,7 +8223,6 @@
       if (!tanimli) return tanimsizHata();
       return sonuc(200, {
         durum: aktifMi ? 'aktif' : 'yeni',
-        adMaske: maskeleAdSoyad(listeKaydi && listeKaydi.adSoyad),
         epostaMaske: aktifMi ? maskeleEposta(hesap.eposta) : ''
       });
     }
@@ -11661,6 +11670,7 @@
     isleSinavIhlali,
     isleSinavNabzi,
     isleSinavKopmasi,
+    esitleIstemciIhlalSayisi,
     uretSinavKimlikKodu,
     kanonikNoktalariKaynagaCevir,
     sinavKimlikEtiketi,

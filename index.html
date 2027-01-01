@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Evrensel Sınav Kağıdı Stüdyosu &amp; Mobil Optik Okuyucu (OMR)</title>
-  <link rel="stylesheet" href="ortak.css?v=20270101d" />
+  <link rel="stylesheet" href="ortak.css?v=20270101e" />
   <link rel="manifest" href="manifest-studyo.webmanifest" />
   <meta name="theme-color" content="#2F5BEA" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -2796,7 +2796,7 @@
   <section id="kiosk-sinav-alani" class="kiosk-ekran" data-punto="16" style="display:none;">
     <div class="kart">
       <!-- Tek Ortak Giriş Kapısı Rol Seçici (Öğrenci / Eğitmen Geçişi) -->
-      <div id="kiosk-ortak-giris-bar" style="display:flex; gap:8px; padding:4px; background:var(--bg-ikincil); border:1px solid var(--kenar); border-radius:8px; margin-bottom:12px;">
+      <div id="kiosk-ortak-giris-bar" class="kiosk-gizle" style="display:flex; gap:8px; padding:4px; background:var(--bg-ikincil); border:1px solid var(--kenar); border-radius:8px; margin-bottom:12px;">
         <button type="button" class="btn btn-hayalet btn-kucuk" id="btn-kiosk-rol-egitmen" style="flex:1;">
           Öğretmen Girişine Dön
         </button>
@@ -2806,7 +2806,7 @@
       </div>
       <div class="kart-baslik">
         <span>Online Sınav Oturumu</span>
-        <span class="rozet rozet-mavi mono" id="kiosk-kalan-sure">40:00</span>
+        <span class="rozet rozet-mavi mono" id="kiosk-kalan-sure">--:--</span>
       </div>
 
       <!-- Giriş ve İlk Kayıt Kutusu -->
@@ -2830,7 +2830,7 @@
             </div>
           </div>
           <div id="kiosk-h-adim-giris" class="kiosk-h-adim" hidden>
-            <p style="margin:0 0 8px;">Merhaba <strong id="kiosk-h-ad-maske"></strong>. Şifreni gir.</p>
+            <p style="margin:0 0 8px;">Bu numaranın hesabı açık. Şifreni gir.</p>
             <label class="etiket" for="kiosk-h-sifre">Şifre</label>
             <input type="password" id="kiosk-h-sifre" autocomplete="current-password" />
             <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
@@ -2840,7 +2840,7 @@
             </div>
           </div>
           <div id="kiosk-h-adim-kayit" class="kiosk-h-adim" hidden>
-            <p style="margin:0 0 8px;">Merhaba <strong id="kiosk-h-ad-maske-2"></strong>. İlk girişin; bilgilerini tamamla. E-postana bir doğrulama kodu göndereceğiz.</p>
+            <p style="margin:0 0 8px;">İlk girişin; bilgilerini tamamla. <span id="kiosk-h-kayit-kod-notu">Doğrulama kodunu öğretmenin verecek.</span></p>
             <div class="form-satir">
               <div>
                 <label class="etiket" for="kiosk-h-eposta">E-posta adresin</label>
@@ -2967,15 +2967,16 @@
         <div id="kiosk-uyari-ve-onay-kutusu" class="kiosk-giris-sonrasi" style="padding:12px; background:var(--bg-ikincil); border:1px solid var(--kenar-koyu); border-radius:8px; margin-bottom:12px;">
           <div style="font-weight:600; font-size:var(--yazi-md); color:var(--metin); margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
             <span>Sınav Uygulama Kuralları</span>
-            <span class="rozet rozet-sari" id="kiosk-dinamik-ihlal-kurali">1 İhlalde Sınav Sonlandırılır</span>
+            <span class="rozet rozet-sari" id="kiosk-dinamik-ihlal-kurali">Kurallar yükleniyor…</span>
           </div>
           <ul style="margin:0 0 10px 18px; padding:0; font-size:var(--yazi-sm); line-height:1.5; color:var(--metin-ikincil);">
             <li>Sınav süresince başka bir sekmeye veya uygulamaya geçilmemelidir.</li>
-            <li>Sınav tam ekran modunda yürütülür; tam ekrandan çıkıldığında soru içeriği duraklatılır.</li>
+            <li id="kiosk-kural-tam-ekran">Sınav tam ekran modunda yürütülür; tam ekrandan çıkıldığında soru içeriği duraklatılır.</li>
             <li>Sorular ve şıklar her öğrenciye özel sırayla gelir; yanıtlanıp geçilen soruya geri dönülmez.</li>
             <li>Sınav oturumu adımları ve kural ihlalleri denetim kaydına işlenir; kayıtlar değiştirilemez ve disiplin işleminde delil olarak kullanılabilir.</li>
             <li id="kiosk-kural-ihlal-metni"><strong>Ekrandan her ayrılışınız (başka sekme/uygulama, tam ekrandan çıkma) ihlal sayılır.</strong></li>
-            <li>İnternet bağlantınız 1 dakikadan uzun kesilirse bu da ihlal sayılır.</li>
+            <li>Sınav sayfası açıkken internetin 1 dakikadan uzun kesilirse ihlal sayılır.</li>
+            <li>Sayfa kapanırsa numaran ve şifrenle yeniden gir, <strong>Sınava Başla</strong> ile kaldığın sorudan devam edersin. Süre bu sırada durmaz; 5 dakikadan uzun ayrılık ihlal sayılır.</li>
           </ul>
           <label for="kiosk-okudum-onay" style="display:flex; align-items:flex-start; gap:8px; padding:8px 10px; background:var(--bg-kart); border:1px solid var(--kenar-koyu); border-radius:6px; cursor:pointer; font-weight:500; font-size:var(--yazi-sm); color:var(--metin);">
             <input type="checkbox" id="kiosk-okudum-onay" style="width:18px; height:18px; margin-top:2px; flex-shrink:0;" />
@@ -2997,7 +2998,7 @@
           <span>İnternet kesildi · Bu yanıt henüz sunucuya iletilmedi, bağlantı gelince otomatik gönderilecek.</span>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div id="kiosk-soru-ust-cubuk" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <span class="rozet rozet-mavi" id="kiosk-soru-sayac">Soru 1 / 10</span>
             <span class="rozet rozet-yesil" id="kiosk-zirh-durum-rozet">Tam Ekran Koruması Aktif</span>
@@ -3007,7 +3008,7 @@
               <button type="button" id="btn-kiosk-punto-kucult" title="Yazıyı küçült">A−</button>
               <button type="button" id="btn-kiosk-punto-buyut" title="Yazıyı büyüt">A+</button>
             </div>
-            <span class="rozet rozet-sari" id="kiosk-ihlal-sayac">Sekme İhlali: 0</span>
+            <span class="rozet rozet-yesil" id="kiosk-ihlal-sayac">İhlal: 0</span>
           </div>
         </div>
 
@@ -3016,7 +3017,7 @@
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
             <div style="display:flex; align-items:center; gap:8px;">
               <span id="kiosk-sakin-sure-etiket" style="font-size:var(--yazi-sm); font-weight:500; color:var(--metin-ikincil);">Kalan Süre:</span>
-              <span class="mono" id="kiosk-soru-kalan-sure" style="font-size:var(--yazi-lg); font-weight:600; color:var(--metin);">40:00</span>
+              <span class="mono" id="kiosk-soru-kalan-sure" style="font-size:var(--yazi-lg); font-weight:600; color:var(--metin);">--:--</span>
             </div>
             <span id="kiosk-sure-uyari-etiket" style="font-size:var(--yazi-xs); font-weight:500; color:var(--metin-ikincil);"></span>
           </div>
@@ -3736,7 +3737,7 @@
 
   <script src="qrcode-generator.js"></script>
   <script src="xlsx.full.min.js"></script>
-  <script src="guvenlik-ve-veri.js?v=20270101d"></script>
-  <script src="studyo-uygulama.js?v=20270101d"></script>
+  <script src="guvenlik-ve-veri.js?v=20270101e"></script>
+  <script src="studyo-uygulama.js?v=20270101e"></script>
 </body>
 </html>

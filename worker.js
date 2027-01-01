@@ -2037,6 +2037,7 @@ export default {
         erisimKoduGerekli: Boolean(s.erisimKodu) || Boolean(s.degisenSalonKodu),
         degisenSalonKodu: Boolean(s.degisenSalonKodu),
         maksIhlal: Math.max(0, Number(s.maksIhlal) || 0),
+        tamEkranZorunlu: s.tamEkranZorunlu !== false,
         sebZorunlu: Boolean(s.sebZorunlu),
         agKisitli: Boolean(s.izinliAg)
       });
@@ -2150,6 +2151,12 @@ export default {
           if (r.kod === 200) await hizSiniriSifirla(env, girisSinirAnahtar);
         }
         if (r.degisti) await kaydetOgrenciHesabiD1(env, ogrNo);
+        if (r.kod === 200 && (eylem === 'kayit-onayla' || eylem === 'sifre-sifirla-onayla')) {
+          sunucuDurumu.ogrenciBekleyenKodlar = sunucuDurumu.ogrenciBekleyenKodlar.filter((k) => k.ogrNo !== ogrNo);
+          if (env && env.SINAV_DB) {
+            try { await env.SINAV_DB.prepare('DELETE FROM sistem_durumu WHERE anahtar = ?1').bind(`ogrenci_kod:${ogrNo}`).run(); } catch (_) {}
+          }
+        }
         if (r.eposta) {
           const g = await gonderOgrenciEpostasi(env, r.eposta);
           r.veri.epostaGonderildi = Boolean(g.gonderildi);
@@ -2275,10 +2282,14 @@ export default {
             await birlestirOturumCevaplariD1(env, mevcutToken, mevcutOt);
             mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
             await kaydetOgrenciOturumuD1(env, mevcutToken, mevcutOt);
+            let devamIhlal = null;
             if (hesapDogrulandi) {
               const ihkD = await okuSinavIhlalKaydi(env, mevcutToken);
               const kp = Cekirdek.isleSinavKopmasi(ihkD, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
               await yazSinavIhlalKaydi(env, mevcutToken, kp.kayit);
+              devamIhlal = kp.kayit;
+            } else {
+              devamIhlal = await okuSinavIhlalKaydi(env, mevcutToken);
             }
             return gonderJson(200, {
               token: mevcutToken,
@@ -2290,6 +2301,7 @@ export default {
               kilitliSoruIdleri: Object.keys(mevcutOt.cevaplar || {}),
               maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
               tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
+              ihlalSayisi: Number(devamIhlal && devamIhlal.ihlalSayisi) || 0,
               mevcutOturumDevam: true
             });
           }
@@ -2466,6 +2478,11 @@ export default {
           return gonderJson(409, { hata: 'Bu sınav oturumu zaten teslim edilmiş.' });
         }
 
+        if (Number(govde && govde.ihlalSayisi) > 0) {
+          const ihkT = await okuSinavIhlalKaydi(env, token);
+          const es = Cekirdek.esitleIstemciIhlalSayisi(ihkT, govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+          if (es.eklenen > 0) await yazSinavIhlalKaydi(env, token, es.kayit);
+        }
         const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = await teslimEtOgrenciOturumu(env, token, oturum, 'ogrenci');
 
         return gonderJson(200, {
