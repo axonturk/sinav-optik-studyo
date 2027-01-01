@@ -7389,6 +7389,28 @@
     return { kayit: k, kesinti };
   }
 
+  /* Şifreyle doğrulanıp kaldığı yerden dönen öğrencinin sessiz kalan süresi: ihlal değil "bağlantı koptu" kaydı.
+     Tek kopma uzunEsikMs'den (5 dk) uzunsa yine ihlal sayılır. Sonraki nabız bu boşluğu ikinci kez saymaz. */
+  function isleSinavKopmasi(kayit, simdiMs = Date.now(), maksIhlal = 0, esikMs = 60000, uzunEsikMs = 300000) {
+    const k = kayit && typeof kayit === 'object' ? kayit : {};
+    const son = Number(k.sonNabizMs) || 0;
+    const sureMs = son ? Math.max(0, simdiMs - son) : 0;
+    let kopma = false;
+    let uzun = false;
+    if (son && sureMs > esikMs) {
+      kopma = true;
+      k.kopmaSayisi = Math.max(0, Number(k.kopmaSayisi) || 0) + 1;
+      k.kopmaToplamMs = Math.max(0, Number(k.kopmaToplamMs) || 0) + sureMs;
+      k.kopmalar = (Array.isArray(k.kopmalar) ? k.kopmalar : []).concat([{ zamanMs: simdiMs, sureMs }]).slice(-30);
+      if (sureMs > uzunEsikMs && !k.kilitli) {
+        uzun = true;
+        isleSinavIhlali(k, 'IHLAL_UZUN_KOPMA', simdiMs, maksIhlal);
+      }
+    }
+    k.sonNabizMs = simdiMs;
+    return { kayit: k, kopma, uzun, sureMs };
+  }
+
   /* Doğru cevabı işaretlenmemiş D/Y ve test soruları. Kağıt/anahtar üretimi bunları sessizce "D" ve "A" sayar;
      bu yüzden telefon karekodu ve okuma, bu sayı 0 olmadan güvenilir değildir. */
   function sayAnahtarEksikSorular(sorular = []) {
@@ -11638,6 +11660,7 @@
     sebIstemcisiMi,
     isleSinavIhlali,
     isleSinavNabzi,
+    isleSinavKopmasi,
     uretSinavKimlikKodu,
     kanonikNoktalariKaynagaCevir,
     sinavKimlikEtiketi,

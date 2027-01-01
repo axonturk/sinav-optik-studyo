@@ -8063,7 +8063,7 @@
     v.oturumlar.forEach((o) => {
       const kayit = {
         ogrNo: o.ogrNo, adSoyad: o.adSoyad, sinavId: o.sinavId,
-        durum: `${etiket[o.durum] || o.durum}${o.durum === 'sinavda' ? ` (${o.cevaplanan}/${o.soruSayisi})` : ''}${o.yenidenBaglanma ? ` · ${o.yenidenBaglanma} kez yeniden bağlandı` : ''}`,
+        durum: `${o.durum === 'teslim' && o.otomatikTeslim ? `Süre doldu – otomatik teslim (${o.cevaplanan}/${o.soruSayisi} cevaplı)` : (etiket[o.durum] || o.durum)}${o.durum === 'sinavda' ? ` (${o.cevaplanan}/${o.soruSayisi})` : ''}${o.yenidenBaglanma ? ` · ${o.yenidenBaglanma} kez yeniden bağlandı` : ''}${o.kopmaSayisi ? ` · ${o.kopmaSayisi} kez koptu (toplam ${Math.max(1, Math.round((Number(o.kopmaToplamMs) || 0) / 60000))} dk)` : ''}`,
         teslim: o.durum === 'teslim',
         ihlalSayisi: Number(o.ihlalSayisi) || 0,
         puan: o.durum === 'teslim' ? o.puan : '—',
@@ -14317,9 +14317,15 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       }
     };
 
+    // Sayfa kapanıyor/yenileniyor: ardından gelen gizlenme ve odak kaybı ihlal sayılmaz.
+    // Öğrenci şifresiyle dönünce sunucu bunu "bağlantı koptu" diye kaydeder (5 dk'yı aşan kopma yine ihlaldir).
+    window.addEventListener('pagehide', () => { window.__kioskSayfaKapaniyor = true; });
+    window.addEventListener('pageshow', () => { window.__kioskSayfaKapaniyor = false; });
+
     // Katman 1: Sekme / Mobil Uygulama Değiştirme (visibilitychange) ve Odak Kaybı (blur)
     document.addEventListener('visibilitychange', () => {
       const ot = durum.kioskOturum;
+      if (window.__kioskSayfaKapaniyor) return;
       if (document.hidden && ot && !ot.bitirmeSuruyor && !ot.teslimOnaylandi && !ot.kioskKasitliCikis) {
         ot.sonVisibilityIhlalMs = Date.now();
         kaydetKioskIhlal(
@@ -14331,6 +14337,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     window.addEventListener('blur', () => {
       const ot = durum.kioskOturum;
+      if (window.__kioskSayfaKapaniyor) return;
       if (ot && !ot.bitirmeSuruyor && !ot.teslimOnaylandi && !ot.kioskKasitliCikis) {
         if (ot.sonVisibilityIhlalMs && Date.now() - ot.sonVisibilityIhlalMs < 80) {
           return;
