@@ -128,6 +128,19 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('Tek ihlal etiketi ("İhlal: …")', /^İhlal: 0/.test(await metin('#kiosk-ihlal-sayac')), await metin('#kiosk-ihlal-sayac'));
     kontrol('Süre etiketi yuvarlanmış dakika göstermez', (await metin('#kiosk-sakin-sure-etiket')) === 'Kalan Süre:', await metin('#kiosk-sakin-sure-etiket'));
     kontrol('Sınav sırasında öğretmen geçiş çubuğu gizli', !(await gorunur('#kiosk-ortak-giris-bar')));
+    // Paket B: soru metni seçilemez; geri tuşu sınavdan çıkarmaz
+    kontrol('Soru metni ve şıklar seçilip kopyalanamaz (user-select: none)', await s.evaluate(() => {
+      const e = document.querySelector('#kiosk-soru-icerik label') || document.getElementById('kiosk-soru-icerik');
+      const st = getComputedStyle(e);
+      return (st.userSelect || st.webkitUserSelect) === 'none';
+    }));
+    const soruOnce = await metin('#kiosk-soru-sayac');
+    await s.evaluate(() => history.back());
+    await bekle(500);
+    await s.evaluate(() => history.back());
+    await bekle(500);
+    kontrol('Geri tuşu (2 kez) sınav sayfasından çıkarmaz, aynı soruda kalınır', s.url().includes('/index.html') && (await metin('#kiosk-soru-sayac')) === soruOnce && await gorunur('#btn-kiosk-cevap-kilitle'), `${s.url()} | ${soruOnce} → ${await metin('#kiosk-soru-sayac')}`);
+    kontrol('Geri tuşunda öğrenciye "geri gidilemez" bilgisi verilir', /geri gidilemez/.test(await metin('#kiosk-ihlal-uyari-kutusu')));
     // Telefonu yan çevirmek (dikey → yatay → dikey) ekran bölme ihlali sayılmaz
     await s.setViewport({ width: 844, height: 360, isMobile: true, hasTouch: true });
     await bekle(400);
@@ -176,6 +189,8 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('Bitişte fiş kartı üstte, yeşil "teslim edildi" başlığı', bitis.kart && bitis.kartUst < 400 && /teslim edildi/.test(bitis.baslik), JSON.stringify(bitis));
     kontrol('Bitişte kurallar/"Sınava Başla"/sayaç ve süre çubuğu gizli', !bitis.form && !bitis.ustCubuk && !bitis.sure && !bitis.basla, JSON.stringify(bitis));
     kontrol('Bitişte öğrenci oturumu bu cihazda kapanır (yenileyen önceki öğrenciyi görmez)', bitis.oturumKaydi === null);
+    kontrol('Bitişte başlıktaki süre rozeti (20:00) gizli', !(await gorunur('#kiosk-kalan-sure')));
+    kontrol('Teslim fişi kodu satıra bölünmez', await s.evaluate(() => [...document.querySelectorAll('#kiosk-bitis-kart .kiosk-bitis-fis strong')].every((e) => getComputedStyle(e).whiteSpace === 'nowrap' && e.getClientRects().length === 1)));
     await s.click('#btn-kiosk-bitis-cikis');
     await bekle(400);
     kontrol('"Çıkış yap" numara ekranına döner, fiş ekranı temizlenir', await gorunur('#kiosk-h-ogr-no') && !(await gorunur('#kiosk-soru-sahne')));
@@ -197,6 +212,90 @@ function kontrol(ad, kosul, detay = '') {
       await metin('#kiosk-ogrenci-sinav-listesi'));
     kontrol('Öğrenci ekranında JS hatası / uyarı penceresi yok', sayfaHata.length === 0, sayfaHata.join(' | '));
     await ctx.close();
+
+    // ── 4) Sunucu yoğunken öğrenci ekranı (30 öğrenci canlı testi: ham D1_ERROR, takılan soru, sahte fiş) ──
+    const SIFRE2 = 'Ajan.Test2029';
+    const gt2 = await hesapAc('2023104032', SIFRE2);
+    const ctx2 = await tarayici.createBrowserContext();
+    const s2 = await ctx2.newPage();
+    await s2.evaluateOnNewDocument(() => { window.__istekIsrarBeklemeCarpani = 0.01; });
+    await s2.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata2 = [];
+    s2.on('pageerror', (e) => hata2.push(e.message));
+    s2.on('dialog', async (d) => { hata2.push(`dialog: ${d.message()}`); await d.dismiss(); });
+    const metin2 = (sel) => s2.evaluate((q) => ((document.querySelector(q) || {}).textContent || '').replace(/\s+/g, ' ').trim(), sel);
+    let yogunCevap = 0;      // ilk N cevap isteğine 503 (D1 yoğun) döner
+    let sahte409 = false;    // bir sonraki cevap isteği sunucuya gitmeden 409 ("zaten kayıtlı") alır
+    let teslimYanitiKaybolsun = false;
+    let sunucuFisi = '';
+    await s2.setRequestInterception(true);
+    s2.on('request', async (req) => {
+      const u = req.url();
+      if (req.method() === 'POST' && u.includes('/api/ogrenci-cevap') && yogunCevap > 0) {
+        yogunCevap--;
+        return req.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ hata: 'D1_ERROR: D1 DB is overloaded.', yogun: true }) });
+      }
+      if (req.method() === 'POST' && u.includes('/api/ogrenci-cevap') && sahte409) {
+        sahte409 = false;
+        // Önce gerçekten kaydet, sonra öğrenciye "zaten kayıtlı" de (önceki denemenin yanıtı kaybolmuş gibi)
+        const r = await fetch(u, { method: 'POST', headers: req.headers(), body: req.postData() });
+        await r.text();
+        return req.respond({ status: 409, contentType: 'application/json', body: JSON.stringify({ hata: 'Kilitlenmiş soruya geri dönülemez ve yanıt değiştirilemez.' }) });
+      }
+      if (req.method() === 'POST' && u.includes('/api/ogrenci-sinav-bitir') && teslimYanitiKaybolsun) {
+        teslimYanitiKaybolsun = false;
+        // Teslim sunucuya yazılır ama yanıt yolda kaybolur (öğrenci 503 görür, ekran tekrar dener)
+        const r = await fetch(u, { method: 'POST', headers: req.headers(), body: req.postData() });
+        const v = await r.json();
+        sunucuFisi = v.teslimKodu || '';
+        return req.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ hata: 'Bağlantı koptu', yogun: true }) });
+      }
+      return req.continue();
+    });
+    await s2.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s2.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(500);
+    await s2.type('#kiosk-h-ogr-no', '2023104032');
+    await s2.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await s2.type('#kiosk-h-sifre', SIFRE2);
+    await s2.click('#btn-kiosk-h-giris');
+    await bekle(800);
+    await s2.click('#kiosk-okudum-onay');
+    await s2.click('#btn-kiosk-oturum-baslat');
+    await bekle(1500);
+    kontrol('Yoğunluk senaryosu: sınav başladı', /Soru 1 \//.test(await metin2('#kiosk-soru-sayac')), await metin2('#kiosk-hata-kutu'));
+    yogunCevap = 2;
+    await s2.click('input[name="kiosk-secim"]');
+    await s2.click('#btn-kiosk-cevap-kilitle');
+    await bekle(1500);
+    kontrol('Sunucu iki kez "yoğun" dese de cevap kendiliğinden kaydedilir ve sonraki soruya geçilir',
+      /Soru 2 \//.test(await metin2('#kiosk-soru-sayac')) && yogunCevap === 0, await metin2('#kiosk-soru-sayac'));
+    kontrol('Öğrenci ekranında ham veritabanı hatası (D1_ERROR) görünmez', !/D1_ERROR|overloaded/i.test(await metin2('#kiosk-sinav-alani')));
+    sahte409 = true;
+    await s2.click('input[name="kiosk-secim"]');
+    await s2.click('#btn-kiosk-cevap-kilitle');
+    await bekle(900);
+    kontrol('"Zaten kayıtlı" (409) yanıtında öğrenci o soruda takılmaz, devam eder', /Soru 3 \//.test(await metin2('#kiosk-soru-sayac')), await metin2('#kiosk-soru-sayac') + ' | ' + await metin2('#kiosk-ihlal-uyari-kutusu'));
+    for (let i = 0; i < 30; i++) {
+      const m = /Soru (\d+) \/ (\d+)/.exec(await metin2('#kiosk-soru-sayac'));
+      if (!m) break;
+      if (m[1] === m[2]) teslimYanitiKaybolsun = true;
+      await s2.click('input[name="kiosk-secim"]');
+      await s2.click('#btn-kiosk-cevap-kilitle');
+      await bekle(700);
+      if (m[1] === m[2]) break;
+    }
+    await bekle(1500);
+    const kart2 = await metin2('#kiosk-bitis-kart');
+    kontrol('Teslim yanıtı yolda kaybolsa da öğrenci sunucudaki fişin AYNISINI görür', Boolean(sunucuFisi) && kart2.includes(sunucuFisi), `sunucu=${sunucuFisi} | ekran=${kart2.slice(0, 160)}`);
+    const liste2 = await api('/api/online-sonuclar', undefined, hb);
+    const satir2 = (liste2.v.oturumlar || []).find((o) => o.ogrNo === '2023104032');
+    kontrol('Öğretmen listesindeki fiş öğrencinin gördüğüyle aynı, tüm cevaplar kayıtlı',
+      satir2 && satir2.teslimKodu === sunucuFisi && satir2.cevaplanan === satir2.soruSayisi, JSON.stringify(satir2 && [satir2.teslimKodu, satir2.cevaplanan, satir2.soruSayisi]));
+    kontrol('Yoğunluk senaryosunda JS hatası / uyarı penceresi yok', hata2.length === 0, hata2.join(' | '));
+    void gt2;
+    await ctx2.close();
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {

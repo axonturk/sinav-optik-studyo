@@ -7323,7 +7323,8 @@
     document.body.classList.add('kiosk-aktif');
     document.getElementById('kiosk-giris-formu').style.display = 'none';
     document.getElementById('kiosk-soru-sahne').style.display = 'block';
-    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel', 'kiosk-kalan-sure'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+    kurKioskGeriKorumasi();
     document.getElementById('btn-kiosk-cevap-kilitle').style.display = 'block';
     const uyariKutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
     if (uyariKutu) {
@@ -7401,7 +7402,7 @@
           if ((location.protocol === 'http:' || location.protocol === 'https:') && aktifSoru) {
             const token = sessionStorage.getItem('kiosk_token') || '';
             if (token) {
-              sonSoruCevapPaylasimi = fetch('/api/ogrenci-cevap', {
+              sonSoruCevapPaylasimi = istekIsrarla('/api/ogrenci-cevap', {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -7414,7 +7415,7 @@
                   secim: otomatikDeger || '',
                   sureBittiOtomatik: true
                 })
-              }).catch(() => null);
+              }, { enCok: 5 }).catch(() => null);
               ot.__sonCevapSozu = sonSoruCevapPaylasimi;
             }
           }
@@ -7586,6 +7587,28 @@
     };
   }
 
+  /* Sunucu yoğunken (429/502/503/504) ya da ağ bir anlık koptuğunda istek kısa aralıklarla yeniden denenir:
+     öğrenci ham hata görmez, cevabı kaybolmaz (01.01.2027 canlı 30 öğrenci testi). */
+  const YOGUN_YANIT_KODLARI = [429, 502, 503, 504];
+  async function istekIsrarla(url, secenek, ayar = {}) {
+    const enCok = Math.max(1, ayar.enCok || 6);
+    const bekleme = [700, 1500, 2500, 4000, 6000, 8000];
+    for (let i = 0; i < enCok; i++) {
+      const sonDeneme = i === enCok - 1;
+      try {
+        const y = await fetch(url, secenek);
+        if (!YOGUN_YANIT_KODLARI.includes(y.status) || sonDeneme) return y;
+      } catch (e) {
+        if (sonDeneme) throw e;
+      }
+      if (typeof ayar.beklerken === 'function') { try { ayar.beklerken(i + 1); } catch (_) {} }
+      // Otomatik testler bekleme süresini kısaltabilir (gerçek kullanıcıda çarpan 1)
+      const carpan = Number(window.__istekIsrarBeklemeCarpani) > 0 ? Number(window.__istekIsrarBeklemeCarpani) : 1;
+      await new Promise((r) => setTimeout(r, (bekleme[Math.min(i, bekleme.length - 1)] + Math.floor(Math.random() * 400)) * carpan));
+    }
+    return fetch(url, secenek);
+  }
+
   function ekleKioskDelilLog(olayTuru, aciklama, ekVeri = {}) {
     const ot = durum.kioskOturum || ekVeri;
     if (!Array.isArray(durum.kioskDelilLoglari)) durum.kioskDelilLoglari = [];
@@ -7621,11 +7644,11 @@
       const aktifToken = sessionStorage.getItem('kiosk_token') || sessionStorage.getItem('hoca_token') || sessionStorage.getItem('omr_hoca_token') || '';
       const basliklar = { 'Content-Type': 'application/json' };
       if (aktifToken) basliklar.Authorization = `Bearer ${aktifToken}`;
-      fetch('/api/kiosk-log-kaydet', {
+      istekIsrarla('/api/kiosk-log-kaydet', {
         method: 'POST',
         headers: basliklar,
         body: JSON.stringify(Object.assign({}, logNesnesi, aktifToken ? { token: aktifToken } : {}))
-      }).then((r) => r.json()).then((v) => isleSunucuIhlalYaniti(v)).catch(() => {});
+      }, { enCok: 4 }).then((r) => r.json()).then((v) => isleSunucuIhlalYaniti(v)).catch(() => {});
     }
     return logNesnesi;
   }
@@ -7655,11 +7678,11 @@
       const ot = durum.kioskOturum;
       const token = sessionStorage.getItem('kiosk_token') || '';
       if (!ot || ot.teslimOnaylandi || !token) return;
-      fetch('/api/ogrenci-nabiz', {
+      istekIsrarla('/api/ogrenci-nabiz', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ token })
-      }).then((r) => r.json()).then((v) => isleSunucuIhlalYaniti(v)).catch(() => {});
+      }, { enCok: 3 }).then((r) => r.json()).then((v) => isleSunucuIhlalYaniti(v)).catch(() => {});
     };
     gonder();
     C.kaydetGuvenliInterval('kiosk-nabiz', gonder, 20000);
@@ -7910,7 +7933,7 @@
       // Ortak cihaz gizliliği: sayfa yenilenir/yeniden açılırsa önceki öğrencinin oturumu geri gelmez
       try { sessionStorage.removeItem('KIOSK_OGR_GIRIS_V1'); } catch (_) {}
       durum.kioskGirisToken = '';
-      ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel', 'kiosk-ihlal-uyari-kutusu', 'kiosk-cevrimdisi-serit'].forEach((id) => {
+      ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel', 'kiosk-ihlal-uyari-kutusu', 'kiosk-cevrimdisi-serit', 'kiosk-kalan-sure'].forEach((id) => {
         const el = document.getElementById(id); if (el) el.style.display = 'none';
       });
       window.scrollTo(0, 0);
@@ -7984,7 +8007,7 @@
             try { await ot.__sonCevapSozu; } catch (_) {}
           }
           const token = sessionStorage.getItem('kiosk_token') || '';
-          const yanit = await fetch('/api/ogrenci-sinav-bitir', {
+          const yanit = await istekIsrarla('/api/ogrenci-sinav-bitir', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -7997,11 +8020,13 @@
               ihlalSayisi: ot.ihlalSayisi,
               sureBittiOtomatik
             })
-          });
+          }, { enCok: 8 });
           let veri = null;
           try { veri = await yanit.json(); } catch (_) {}
+          // 409 + fiş: önceki deneme sunucuya yazdı ama yanıt ulaşmadı — aynı fiş gösterilir
+          const oncedenTeslim = yanit.status === 409 && veri && veri.teslimKodu;
 
-          if (!yanit.ok || !veri || !veri.teslimKodu) {
+          if ((!yanit.ok && !oncedenTeslim) || !veri || !veri.teslimKodu) {
             const msj = (veri && veri.hata)
               ? veri.hata
               : `Sunucu sınav teslimini tamamlayamadı (HTTP ${yanit.status}). Teslim fişi üretilmedi; lütfen gözetmene başvurunuz.`;
@@ -8414,10 +8439,28 @@
     } catch (_) { window.alert('Sunucuya ulaşılamadı.'); }
   }
 
+  /* Geri tuşu / geri kaydırma sınav sayfasından çıkarmasın (30 öğrenci testi: geri tuşu about:blank'a atıyordu) */
+  function kurKioskGeriKorumasi() {
+    try {
+      if (!(history.state && history.state.kioskSinav)) history.pushState({ kioskSinav: true }, '', location.href);
+    } catch (_) {}
+  }
+  window.addEventListener('popstate', () => {
+    const ot = durum.kioskOturum;
+    if (!ot || ot.teslimOnaylandi || ot.bitirmeSuruyor) return;
+    try { history.pushState({ kioskSinav: true }, '', location.href); } catch (_) {}
+    const uk = document.getElementById('kiosk-ihlal-uyari-kutusu');
+    if (uk) {
+      uk.textContent = 'Sınav sırasında geri gidilemez. Sorular sırayla ilerler; sınavın devam ediyor.';
+      uk.hidden = false;
+      uk.style.display = 'block';
+    }
+  });
+
   function sifirlaKioskBitisEkrani() {
     const sahne = document.getElementById('kiosk-soru-sahne');
     if (sahne && !durum.kioskOturum) sahne.style.display = 'none';
-    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
+    ['kiosk-soru-ust-cubuk', 'kiosk-canli-sure-panel', 'kiosk-kalan-sure'].forEach((id) => { const el = document.getElementById(id); if (el) el.style.display = ''; });
     const icerik = document.getElementById('kiosk-soru-icerik');
     if (icerik && !durum.kioskOturum) icerik.innerHTML = '';
     const form = document.getElementById('kiosk-giris-formu');
@@ -14374,7 +14417,8 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
         const token = sessionStorage.getItem('kiosk_token') || '';
         if (btnKilitle) btnKilitle.disabled = true;
         try {
-          const yanitSozu = fetch('/api/ogrenci-cevap', {
+          const eskiDugmeMetni = btnKilitle ? btnKilitle.textContent : '';
+          const yanitSozu = istekIsrarla('/api/ogrenci-cevap', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -14386,9 +14430,25 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
               soruId: s.id || `S-${ot.aktifSoruIdx + 1}`,
               secim: verilenDeger || ''
             })
+          }, {
+            enCok: 12,
+            beklerken: () => {
+              if (btnKilitle) btnKilitle.textContent = 'Kaydediliyor… (sunucu yoğun, tekrar deneniyor)';
+              const uk = document.getElementById('kiosk-ihlal-uyari-kutusu');
+              if (uk) {
+                uk.textContent = '⏳ Sunucu şu an yoğun. Cevabın kaydediliyor, lütfen bekle; sayfayı kapatma.';
+                uk.hidden = false;
+                uk.style.display = 'block';
+              }
+            }
           });
           ot.__sonCevapSozu = yanitSozu;
           const yanit = await yanitSozu;
+          if (btnKilitle) btnKilitle.textContent = eskiDugmeMetni;
+          {
+            const uk = document.getElementById('kiosk-ihlal-uyari-kutusu');
+            if (uk && /Sunucu şu an yoğun/.test(uk.textContent)) { uk.hidden = true; uk.style.display = 'none'; }
+          }
           let veri = null;
           try { veri = await yanit.json(); } catch (_) {}
 
@@ -14410,7 +14470,8 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
             return;
           }
 
-          if (!yanit.ok) {
+          // 409: bu soru sunucuda zaten kayıtlı (önceki deneme yazdı, yanıt ulaşmadı) — takılmadan devam edilir
+          if (!yanit.ok && yanit.status !== 409) {
             if (btnKilitle) btnKilitle.disabled = false;
             if (veri && veri.ihlalKilidi) { isleSunucuIhlalYaniti(veri); return; }
             const uyariKutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
@@ -16157,7 +16218,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
             if ((location.protocol === 'http:' || location.protocol === 'https:') && aktifSoru) {
               const token = sessionStorage.getItem('kiosk_token') || '';
               if (token) {
-                ot.__sonCevapSozu = fetch('/api/ogrenci-cevap', {
+                ot.__sonCevapSozu = istekIsrarla('/api/ogrenci-cevap', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                   body: JSON.stringify({
@@ -16167,7 +16228,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
                     secim: otomatikDeger || '',
                     sureBittiOtomatik: true
                   })
-                }).catch(() => null);
+                }, { enCok: 5 }).catch(() => null);
               }
             }
           }
