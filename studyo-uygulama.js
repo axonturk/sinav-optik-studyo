@@ -10676,16 +10676,10 @@
           ? durum.hocaListesi
           : [durum.hocaHesap];
 
-        // Yerel Hoca Hesap & Onay Durumu Doğrulaması
-        const yerelDogrulama = C.dogrulaHocaGiris(kullaniciAdi, sifre, havuz);
-        if (!yerelDogrulama.basarili) {
-          sessionStorage.removeItem('hoca_token');
-          hataKutu.textContent = yerelDogrulama.hata;
-          hataKutu.hidden = false;
-          return;
-        }
-
-        // HTTP/HTTPS Modunda Sunucu Doğrulaması (İyimser/Optimistic Giriş Yasağına Uygun)
+        // İnternetten açıldıysa hesabın doğrusu sunucudadır: önce sunucuya sorulur.
+        // (Yeni tarayıcıda yerel kopya örnek hesaptır; önce yerele bakınca doğru şifre bile reddediliyordu.)
+        // Sunucu API'si yoksa (404/405, yalnız dosya barındırma) ya da dosyadan açıldıysa yerel kayıt kullanılır.
+        let sunucuKaydi = null;
         if (location.protocol === 'http:' || location.protocol === 'https:') {
           try {
             const yanit = await fetch('/api/hoca-giris', {
@@ -10695,18 +10689,21 @@
             });
             let veri = null;
             try { veri = await yanit.json(); } catch (_) {}
-            if (!yanit.ok || !veri || !veri.token) {
-              const sunucuHata = (veri && veri.hata)
-                ? veri.hata
-                : `Sunucu öğretmen kimlik doğrulaması başarısız (HTTP ${yanit.status}).`;
-              sessionStorage.removeItem('hoca_token');
-              sessionStorage.removeItem('AKTIF_HOCA_OTURUM_V1');
-              document.body.classList.remove('hoca-oturum-acik');
-              hataKutu.textContent = sunucuHata;
-              hataKutu.hidden = false;
-              return;
+            if (yanit.status !== 404 && yanit.status !== 405) {
+              if (!yanit.ok || !veri || !veri.token) {
+                const sunucuHata = (veri && veri.hata)
+                  ? veri.hata
+                  : `Sunucu öğretmen kimlik doğrulaması başarısız (HTTP ${yanit.status}).`;
+                sessionStorage.removeItem('hoca_token');
+                sessionStorage.removeItem('AKTIF_HOCA_OTURUM_V1');
+                document.body.classList.remove('hoca-oturum-acik');
+                hataKutu.textContent = sunucuHata;
+                hataKutu.hidden = false;
+                return;
+              }
+              sessionStorage.setItem('hoca_token', veri.token);
+              sunucuKaydi = veri;
             }
-            sessionStorage.setItem('hoca_token', veri.token);
           } catch (_) {
             sessionStorage.removeItem('hoca_token');
             sessionStorage.removeItem('AKTIF_HOCA_OTURUM_V1');
@@ -10717,9 +10714,27 @@
           }
         }
 
-        const girisYapanKayit = havuz.find(
+        let yerelDogrulama;
+        if (sunucuKaydi) {
+          yerelDogrulama = { basarili: true, kullaniciAdi: sunucuKaydi.kullaniciAdi || kullaniciAdi, adSoyad: sunucuKaydi.adSoyad, eposta: sunucuKaydi.eposta, rol: sunucuKaydi.rol || 'hoca' };
+        } else {
+          // Yerel Hoca Hesap & Onay Durumu Doğrulaması (internet yok / sunucu API'si yok)
+          yerelDogrulama = C.dogrulaHocaGiris(kullaniciAdi, sifre, havuz);
+          if (!yerelDogrulama.basarili) {
+            sessionStorage.removeItem('hoca_token');
+            hataKutu.textContent = yerelDogrulama.hata;
+            hataKutu.hidden = false;
+            return;
+          }
+        }
+
+        const yerelKayit = havuz.find(
           (h) => String(h.kullaniciAdi).toLowerCase() === String(yerelDogrulama.kullaniciAdi).toLowerCase()
-        ) || yerelDogrulama;
+        );
+        // Sunucudan gelen ad/e-posta yerel örnek kaydın üzerine yazılır (şifre yerelde tutulmaz)
+        const girisYapanKayit = sunucuKaydi
+          ? Object.assign({}, yerelKayit || {}, { kullaniciAdi: yerelDogrulama.kullaniciAdi, adSoyad: sunucuKaydi.adSoyad || (yerelKayit && yerelKayit.adSoyad) || '', eposta: sunucuKaydi.eposta || (yerelKayit && yerelKayit.eposta) || '', rol: yerelDogrulama.rol })
+          : (yerelKayit || yerelDogrulama);
 
         durum.hocaHesap = Object.assign({}, girisYapanKayit, {
           rol: yerelDogrulama.rol || girisYapanKayit.rol || 'hoca',
@@ -10850,13 +10865,9 @@
           ? durum.hocaListesi
           : [durum.hocaHesap];
 
-        const sonuc = C.sifirlaHocaSifreEpostaTelefon(kurtarmaVeri, havuz);
-        if (!sonuc.basarili) {
-          hataKutu.textContent = sonuc.hata;
-          hataKutu.hidden = false;
-          return;
-        }
-
+        // İnternetten açıldıysa kayıtlı e-posta/telefon sunucuda kontrol edilir (yeni tarayıcıda yerel kopya örnek hesaptır).
+        // Sunucu API'si yoksa (404/405) ya da bağlantı yoksa yerel kayıtla denenir.
+        let sonuc = null;
         if (location.protocol === 'http:' || location.protocol === 'https:') {
           try {
             const yanit = await fetch('/api/hoca-sifre-kurtar', {
@@ -10864,13 +10875,23 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(kurtarmaVeri)
             });
-            if (!yanit.ok && yanit.status !== 404 && yanit.status !== 405) {
-              const hVeri = await yanit.json().catch(() => ({}));
-              hataKutu.textContent = hVeri.hata || 'Sunucu şifre sıfırlama doğrulaması başarısız.';
+            const hVeri = await yanit.json().catch(() => ({}));
+            if (yanit.ok && hVeri && hVeri.basarili) {
+              sonuc = { basarili: true, kullaniciAdi: hVeri.kullaniciAdi, adSoyad: hVeri.adSoyad || hVeri.kullaniciAdi, eposta: hVeri.eposta, rol: hVeri.rol };
+            } else if (yanit.status !== 404 && yanit.status !== 405) {
+              hataKutu.textContent = (hVeri && hVeri.hata) || 'Sunucu şifre sıfırlama doğrulaması başarısız.';
               hataKutu.hidden = false;
               return;
             }
           } catch (_) {}
+        }
+        if (!sonuc) {
+          sonuc = C.sifirlaHocaSifreEpostaTelefon(kurtarmaVeri, havuz);
+          if (!sonuc.basarili) {
+            hataKutu.textContent = sonuc.hata;
+            hataKutu.hidden = false;
+            return;
+          }
         }
 
         if (String(durum.hocaHesap.kullaniciAdi).toLowerCase() === String(sonuc.kullaniciAdi).toLowerCase()) {
