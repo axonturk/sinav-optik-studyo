@@ -126,7 +126,7 @@ const BAZ_INDEX_IDLERI = [
   "omr-form-turu","omr-harici-dy-sayisi","omr-harici-klasik-sayisi","omr-harici-sik-sayisi",
   "omr-harici-test-sayisi","omr-standart-ayar","omr-std-anahtar","omr-std-goturme","omr-std-ogrno",
   "omr-std-sik","omr-std-siralama","omr-std-soru","omr-uyari-kutu","onizleme-kurum-antet","online-baslangic",
-  "online-bitis","online-ders-sec","online-dy-sayisi","online-erisim-kodu","online-geri-donus-kilit",
+  "online-bitis","online-ders-sec","online-dy-sayisi","online-erisim-kodu",
   "online-hafta-kapsam","online-kisiye-ozel","online-klasik-sayisi","online-maks-ihlal","online-sinav-baslik",
   "online-sinav-kodu","online-sinav-turu","online-sure-dk","online-tam-ekran-zorunlu","online-test-sayisi",
   "ortak-giris-rol-secici","panel-kagit-bilgi","panel-ogrenci-ozel","panel-omr-harici-anahtar",
