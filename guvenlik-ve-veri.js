@@ -7377,6 +7377,14 @@
     if (Number(maksIhlal) > 0 && k.ihlalSayisi >= Number(maksIhlal)) k.kilitli = true;
     return k;
   }
+  /* Teslimin sebebi sunucu verisinden belirlenir (öğretmen paneli "öğrenci teslim etti" ile "ihlalle bitti"yi ayırsın):
+     ihlal kaydı kilitliyse 'ihlal-siniri'; süre bitmişse (istemci saati en çok 10 sn önde olabilir) 'sure-doldu'; yoksa 'ogrenci'. */
+  function belirleTeslimSebebi(ihlalKaydi, oturum, govde, simdiMs = Date.now()) {
+    if (ihlalKaydi && ihlalKaydi.kilitli) return 'ihlal-siniri';
+    const bitis = Number(oturum && oturum.bitisMs) || 0;
+    if (bitis > 0 && (simdiMs >= bitis || (govde && govde.sureBittiOtomatik === true && simdiMs >= bitis - 10000))) return 'sure-doldu';
+    return 'ogrenci';
+  }
   /* Teslimde öğrenci ekranının saydığı ihlal sunucudakinden fazlaysa (son ihlal logu teslimle yarıştı) eksik kısım eklenir.
      Yalnız artırır: öğrencinin aleyhine olduğundan istemciye güvenmek güvenlidir. Sınır 50 (kötü niyetli şişirme). */
   function esitleIstemciIhlalSayisi(kayit, istemciSayi, simdiMs = Date.now(), maksIhlal = 0) {
@@ -11671,6 +11679,7 @@
     isleSinavNabzi,
     isleSinavKopmasi,
     esitleIstemciIhlalSayisi,
+    belirleTeslimSebebi,
     uretSinavKimlikKodu,
     kanonikNoktalariKaynagaCevir,
     sinavKimlikEtiketi,

@@ -40,6 +40,11 @@ function kontrol(ad, kosul, detay = '') {
   kontrol('İhlal eşitleme yalnız artırır (öğrenci ekranı düşük sayı bildirse de azalmaz)', ik2.eklenen === 0 && ik2.kayit.ihlalSayisi === 3);
   const ik3 = C.esitleIstemciIhlalSayisi({}, 9999, Date.now(), 0);
   kontrol('İhlal eşitlemede üst sınır 50 (şişirme önlenir)', ik3.kayit.ihlalSayisi === 50);
+  const simdi0 = Date.now();
+  kontrol('Teslim sebebi: kilitli ihlal kaydı → "ihlal-siniri"', C.belirleTeslimSebebi({ kilitli: true }, { bitisMs: simdi0 + 600000 }, {}, simdi0) === 'ihlal-siniri');
+  kontrol('Teslim sebebi: süre bitmiş → "sure-doldu"; ekran 5 sn önde olsa da sayılır', C.belirleTeslimSebebi({}, { bitisMs: simdi0 - 1 }, {}, simdi0) === 'sure-doldu' &&
+    C.belirleTeslimSebebi({}, { bitisMs: simdi0 + 5000 }, { sureBittiOtomatik: true }, simdi0) === 'sure-doldu');
+  kontrol('Teslim sebebi: süre çok erken "bitti" denirse öğrenci teslimi sayılır', C.belirleTeslimSebebi({}, { bitisMs: simdi0 + 600000 }, { sureBittiOtomatik: true }, simdi0) === 'ogrenci');
 
   const server = await baslatSunucu(0);
   const taban = `http://127.0.0.1:${server.address().port}`;
@@ -296,6 +301,92 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('Yoğunluk senaryosunda JS hatası / uyarı penceresi yok', hata2.length === 0, hata2.join(' | '));
     void gt2;
     await ctx2.close();
+
+    // 5-7. senaryoların öğrencileri sınıf listesine eklenir (sahte numaralar)
+    await api('/api/ogrenci-qr-senkron', { oturumKodu: 'GENEL', ogrenciler: ['2023104033', '2023104034', '2023104035'].map((n) => ({ ogrNo: n, adSoyad: `Ajan Ek ${n.slice(-2)}`, bolum: 'Test' })) }, hb);
+
+    // ── 5) 30 öğrenci 2. tur: teslim edilmiş sınava BAŞKA cihazdan yeniden giriş (9990152) ──
+    const ctx3 = await tarayici.createBrowserContext();
+    const s3 = await ctx3.newPage();
+    await s3.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata3 = [];
+    s3.on('pageerror', (e) => hata3.push(e.message));
+    const metin3 = (sel) => s3.evaluate((q) => ((document.querySelector(q) || {}).textContent || '').replace(/\s+/g, ' ').trim(), sel);
+    const gizli3 = (sel) => s3.evaluate((q) => { const e = document.querySelector(q); return !e || e.hidden || getComputedStyle(e).display === 'none' || e.offsetParent === null; }, sel);
+    await s3.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s3.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(500);
+    await s3.type('#kiosk-h-ogr-no', '2023104032');
+    await s3.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await s3.type('#kiosk-h-sifre', SIFRE2);
+    await s3.click('#btn-kiosk-h-giris');
+    await bekle(900);
+    kontrol('Başka cihazdan yeniden girişte kurallar ve "Sınava Başla" gizli', (await gizli3('#kiosk-uyari-ve-onay-kutusu')) && (await gizli3('#btn-kiosk-oturum-baslat')));
+    const liste3 = await metin3('#kiosk-ogrenci-sinav-listesi');
+    kontrol('Sınav kartında "Teslim edildi" ve sunucudaki teslim fişi görünür', /Teslim edildi/.test(liste3) && Boolean(sunucuFisi) && liste3.includes(sunucuFisi), liste3.slice(0, 200));
+    await s3.reload({ waitUntil: 'networkidle0' });
+    await bekle(900);
+    kontrol('Sayfa yenilenince de "Sınava Başla" gizli kalır', await gizli3('#btn-kiosk-oturum-baslat'), await metin3('#kiosk-ogrenci-sinav-listesi'));
+    const g5 = await api('/api/ogrenci-hesap/giris', { ogrNo: '2023104032', sifre: SIFRE2 });
+    kontrol('Giriş yanıtı teslim edilmiş sınavı ve fişini bildirir', Array.isArray(g5.v.tamamlananSinavlar) && g5.v.tamamlananSinavlar.length === 1 && g5.v.tamamlananSinavlar[0].teslimKodu === sunucuFisi, JSON.stringify(g5.v.tamamlananSinavlar));
+    await hesapAc('2023104035', 'Ajan.Test2032');
+    const g6 = await api('/api/ogrenci-hesap/giris', { ogrNo: '2023104035', sifre: 'Ajan.Test2032' });
+    kontrol('Sınava hiç girmemiş öğrenciye boş liste döner', Array.isArray(g6.v.tamamlananSinavlar) && g6.v.tamamlananSinavlar.length === 0, JSON.stringify(g6.v.tamamlananSinavlar));
+    kontrol('Yeniden giriş senaryosunda JS hatası yok', hata3.length === 0, hata3.join(' | '));
+    await ctx3.close();
+
+    // ── 6) Sunucu ihlal kilidiyle biten sınav kırmızı başlık gösterir (9990147: "İhlal" büyük Türkçe İ) ──
+    const SIFRE4 = 'Ajan.Test2030';
+    await hesapAc('2023104033', SIFRE4);
+    const ctx4 = await tarayici.createBrowserContext();
+    const s4 = await ctx4.newPage();
+    await s4.evaluateOnNewDocument(() => { window.__istekIsrarBeklemeCarpani = 0.01; });
+    await s4.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata4 = [];
+    s4.on('pageerror', (e) => hata4.push(e.message));
+    s4.on('dialog', async (dl) => { hata4.push(`dialog: ${dl.message()}`); await dl.dismiss(); });
+    await s4.setRequestInterception(true);
+    let kilitAt = false;
+    s4.on('request', (req) => {
+      if (kilitAt && req.method() === 'POST' && req.url().includes('/api/ogrenci-cevap')) {
+        kilitAt = false;
+        return req.respond({ status: 403, contentType: 'application/json', body: JSON.stringify({ hata: 'İhlal sınırı aşıldığı için sınavınız sonlandırıldı. Yeni cevap kabul edilmez.', ihlalKilidi: true, ihlalSayisi: 3 }) });
+      }
+      return req.continue();
+    });
+    await s4.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s4.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(500);
+    await s4.type('#kiosk-h-ogr-no', '2023104033');
+    await s4.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await s4.type('#kiosk-h-sifre', SIFRE4);
+    await s4.click('#btn-kiosk-h-giris');
+    await bekle(800);
+    await s4.click('#kiosk-okudum-onay');
+    await s4.click('#btn-kiosk-oturum-baslat');
+    await bekle(1500);
+    kilitAt = true;
+    await s4.click('input[name="kiosk-secim"]');
+    await s4.click('#btn-kiosk-cevap-kilitle');
+    await bekle(2000);
+    const kart4 = await s4.evaluate(() => { const k = document.getElementById('kiosk-bitis-kart'); return k ? { sinif: k.className, metin: k.textContent.replace(/\s+/g, ' ').trim() } : { yok: true, sayac: (document.getElementById('kiosk-soru-sayac') || {}).textContent, hataKutu: (document.getElementById('kiosk-hata-kutu') || {}).textContent, icerik: ((document.getElementById('kiosk-soru-icerik') || {}).textContent || '').slice(0, 200) }; });
+    kontrol('Sunucu ihlal kilidiyle biten sınavda kırmızı "⛔ ihlal sınırı" başlığı (yeşil ✅ değil)', Boolean(kart4) && !kart4.yok && /tur-ihlal/.test(kart4.sinif) && /⛔/.test(kart4.metin) && !/✅/.test(kart4.metin), JSON.stringify(kart4).slice(0, 220));
+    kontrol('İhlal senaryosunda JS hatası / uyarı penceresi yok', hata4.length === 0, hata4.join(' | '));
+    await ctx4.close();
+
+    // ── 7) Öğretmen paneli teslim sebebini ayırt eder (sunucu kendi verisine bakar) ──
+    const tan = await api('/api/online-sinav-tanimla', { sinavId: 'AJAN-SEBEP', baslik: 'Sebep Testi', sureDk: 30, aktif: true, maksIhlal: 2 }, hb);
+    const gt7 = await hesapAc('2023104034', 'Ajan.Test2031');
+    const b7 = await api('/api/ogrenci-oturum-baslat', { ogrNo: '2023104034', adSoyad: 'Sebep Öğrenci', girisToken: gt7 });
+    const t7 = b7.v.token;
+    for (const tur of ['IHLAL_SEKME_UYGULAMA', 'IHLAL_TAM_EKRAN_CIKIS']) await api('/api/kiosk-log-kaydet', { token: t7, olayTuru: tur, aciklama: 'sebep testi' }, { Authorization: `Bearer ${t7}` });
+    const bit7 = await api('/api/ogrenci-sinav-bitir', { token: t7, ogrNo: '2023104034', ihlalSayisi: 2 }, { Authorization: `Bearer ${t7}` });
+    const s7 = ((await api('/api/online-sonuclar', undefined, hb)).v.oturumlar || []).find((o) => o.ogrNo === '2023104034');
+    kontrol('İhlal sınırında biten sınav panelde "ihlal-siniri" olarak kaydedilir', tan.kod === 200 && bit7.kod === 200 && s7 && s7.teslimSebebi === 'ihlal-siniri' && s7.otomatikTeslim === true, JSON.stringify([tan.kod, bit7.kod, s7 && s7.teslimSebebi]));
+    const l7 = ((await api('/api/kiosk-log-indir?sinavId=AJAN-SEBEP', undefined, hb)).v.loglar || []).filter((l) => l.ogrNo === '2023104034');
+    kontrol('Öğrencinin delil zinciri GENESIS ile başlar ve tek çizgi', l7.length >= 2 && l7[0].oncekiHash === 'GENESIS-00000000' && l7.every((l, i) => i === 0 || l.oncekiHash === l7[i - 1].olayHash), JSON.stringify(l7.map((l) => [l.olayTuru, String(l.oncekiHash).slice(0, 6)])));
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {

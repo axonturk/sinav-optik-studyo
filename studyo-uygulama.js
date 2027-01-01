@@ -6968,6 +6968,15 @@
   function kioskTamamlandiIsaretle(ogrNo, sinavId, bilgi = {}) {
     if (!ogrNo || !sinavId) return;
     kioskTamamlananlar.set(`${ogrNo}|${sinavId}`, Object.assign({}, kioskTamamlananlar.get(`${ogrNo}|${sinavId}`) || {}, bilgi));
+    try {
+      const kayit = JSON.parse(sessionStorage.getItem('KIOSK_OGR_GIRIS_V1') || 'null');
+      if (kayit && String(kayit.ogrNo) === String(ogrNo)) {
+        const liste = (Array.isArray(kayit.tamamlanan) ? kayit.tamamlanan : []).filter((x) => x && x.sinavId !== sinavId);
+        liste.push(Object.assign({ sinavId }, kioskTamamlananlar.get(`${ogrNo}|${sinavId}`)));
+        kayit.tamamlanan = liste.slice(-20);
+        sessionStorage.setItem('KIOSK_OGR_GIRIS_V1', JSON.stringify(kayit));
+      }
+    } catch (_) {}
   }
   function kioskTamamlanmaBilgisi(ogrNo, sinavId) {
     return kioskTamamlananlar.get(`${ogrNo}|${sinavId}`) || null;
@@ -7030,7 +7039,7 @@
         let durumRozetHtml = `<span class="rozet ${aktifMi ? 'rozet-yesil' : 'rozet-sari'}">${aktifMi ? '🟢 Aktif — Sınava Girilebilir' : '⏳ Planlandı'}</span>`;
         const yerelTamam = kioskTamamlanmaBilgisi(ogrNo, s.sinavId);
         if (yerelTamam) {
-          durumRozetHtml = `<span class="rozet rozet-mavi">✅ Teslim edildi${yerelTamam.puan !== undefined ? ` (Puan: ${C.kacisHTML(yerelTamam.puan)})` : ''}</span>`;
+          durumRozetHtml = `<span class="rozet rozet-mavi">✅ Teslim edildi${yerelTamam.puan !== undefined ? ` (Puan: ${C.kacisHTML(yerelTamam.puan)})` : ''}${yerelTamam.fis ? ` · Fiş: <span style="white-space:nowrap;">${C.kacisHTML(yerelTamam.fis)}</span>` : ''}</span>`;
         } else if (tamamlananOturum) {
           durumRozetHtml = `<span class="rozet rozet-mavi">✅ Tamamlandı (Puan: ${tamamlananOturum.puan})</span>`;
         }
@@ -7668,7 +7677,7 @@
     if (v.maksIhlal !== undefined && Number(v.maksIhlal) > 0) ot.maksIhlal = Number(v.maksIhlal);
     if (Number(v.ihlalSayisi) > ot.ihlalSayisi) ot.ihlalSayisi = Number(v.ihlalSayisi);
     guncelleKioskIhlalSayaci();
-    if ((v.kilitli || v.ihlalKilidi) && !ot.bitirmeSuruyor) bitirKioskOturumu('İhlal Sınırı Aşıldı (sunucu kararı)');
+    if ((v.kilitli || v.ihlalKilidi) && !ot.bitirmeSuruyor) bitirKioskOturumu('İhlal Sınırı Aşıldı (sunucu kararı)', { ihlalle: true });
   }
   /* "Buradayım" sinyali: 20 sn'de bir; 1 dakikadan uzun kesinti sunucuda ihlal sayılır */
   function baslatKioskNabzi() {
@@ -7907,7 +7916,9 @@
 
       if (icerik) {
         const zincirKisa = bitisLog && bitisLog.olayHash ? bitisLog.olayHash.slice(0, 16) : 'MUHUR';
-        const ihlalleBitti = /ihlal/i.test(String(bitisDurumu || ''));
+        // "İhlal" büyük Türkçe İ ile başlar: /ihlal/i bunu yakalamaz (30 öğrenci 2. tur, 9990147) — açık bayrak esas
+        const bitisMetni = String(bitisDurumu || '');
+        const ihlalleBitti = secenek.ihlalle === true || /ihlal/i.test(bitisMetni) || bitisMetni.toLocaleLowerCase('tr-TR').includes('ihlal');
         const tur = ihlalleBitti ? 'ihlal' : (sureBittiOtomatik ? 'sure' : 'normal');
         const baslik = ihlalleBitti
           ? '⛔ Sınavın ihlal sınırı aşıldığı için sonlandırıldı'
@@ -8165,7 +8176,7 @@
     v.oturumlar.forEach((o) => {
       const kayit = {
         ogrNo: o.ogrNo, adSoyad: o.adSoyad, sinavId: o.sinavId,
-        durum: `${o.durum === 'teslim' && o.otomatikTeslim ? `Süre doldu – otomatik teslim (${o.cevaplanan}/${o.soruSayisi} cevaplı)` : (etiket[o.durum] || o.durum)}${o.durum === 'sinavda' ? ` (${o.cevaplanan}/${o.soruSayisi})` : ''}${o.yenidenBaglanma ? ` · ${o.yenidenBaglanma} kez yeniden bağlandı` : ''}${o.kopmaSayisi ? ` · ${o.kopmaSayisi} kez koptu (toplam ${Math.max(1, Math.round((Number(o.kopmaToplamMs) || 0) / 60000))} dk)` : ''}`,
+        durum: `${o.durum === 'teslim' && o.teslimSebebi === 'ihlal-siniri' ? `İhlal sınırı – sınav sonlandırıldı (${o.cevaplanan}/${o.soruSayisi} cevaplı)` : (o.durum === 'teslim' && o.otomatikTeslim ? `Süre doldu – otomatik teslim (${o.cevaplanan}/${o.soruSayisi} cevaplı)` : (etiket[o.durum] || o.durum))}${o.durum === 'sinavda' ? ` (${o.cevaplanan}/${o.soruSayisi})` : ''}${o.yenidenBaglanma ? ` · ${o.yenidenBaglanma} kez yeniden bağlandı` : ''}${o.kopmaSayisi ? ` · ${o.kopmaSayisi} kez koptu (toplam ${Math.max(1, Math.round((Number(o.kopmaToplamMs) || 0) / 60000))} dk)` : ''}`,
         teslim: o.durum === 'teslim',
         ihlalSayisi: Number(o.ihlalSayisi) || 0,
         puan: o.durum === 'teslim' ? o.puan : '—',
@@ -8363,10 +8374,14 @@
       if (it) gonderKioskItiraz(it.getAttribute('data-itiraz-yayin'), it.getAttribute('data-itiraz-soru'));
     });
   }
-  function kioskHesapGirisTamam(ogrNo, adSoyad, girisToken) {
+  function kioskHesapGirisTamam(ogrNo, adSoyad, girisToken, tamamlanan) {
     const form = document.getElementById('kiosk-giris-formu');
     durum.kioskGirisToken = girisToken || '';
-    try { sessionStorage.setItem('KIOSK_OGR_GIRIS_V1', JSON.stringify({ ogrNo, adSoyad, girisToken })); } catch (_) {}
+    try { sessionStorage.setItem('KIOSK_OGR_GIRIS_V1', JSON.stringify({ ogrNo, adSoyad, girisToken, tamamlanan: [] })); } catch (_) {}
+    // Sunucu "bu sınavı zaten teslim ettin" dediyse (başka cihaz, yenilenen sayfa) kurallar ve "Sınava Başla" gizlenir
+    (Array.isArray(tamamlanan) ? tamamlanan : []).forEach((t) => {
+      if (t && t.sinavId) kioskTamamlandiIsaretle(ogrNo, String(t.sinavId), Object.assign({}, t.puan !== undefined ? { puan: t.puan } : {}, t.teslimKodu || t.fis ? { fis: t.teslimKodu || t.fis } : {}));
+    });
     const noEl = document.getElementById('kiosk-ogr-no');
     const adEl = document.getElementById('kiosk-ad-soyad');
     if (noEl) noEl.value = ogrNo;
@@ -8509,7 +8524,7 @@
     // Aynı sekmede daha önce giriş yapıldıysa (sayfa yenilendi) giriş durumunu koru
     let kayitli = null;
     try { kayitli = JSON.parse(sessionStorage.getItem('KIOSK_OGR_GIRIS_V1') || 'null'); } catch (_) {}
-    if (kayitli && kayitli.girisToken) kioskHesapGirisTamam(kayitli.ogrNo, kayitli.adSoyad, kayitli.girisToken);
+    if (kayitli && kayitli.girisToken) kioskHesapGirisTamam(kayitli.ogrNo, kayitli.adSoyad, kayitli.girisToken, kayitli.tamamlanan);
     else if (!form.classList.contains('kiosk-giris-tamam')) kioskHesapAdimGoster('numara');
     if (kioskHesap.bagliMi) return;
     kioskHesap.bagliMi = true;
@@ -8537,7 +8552,7 @@
       if (!((document.getElementById('kiosk-h-sifre') || {}).value || '')) { kioskHesapMesaj('Şifreni yaz.'); return; }
       const r = await kioskHesapApi('giris', { ogrNo: kioskHesap.ogrNo, sifre: (document.getElementById('kiosk-h-sifre') || {}).value || '' });
       if (!r.ok) { kioskHesapMesaj(r.veri.hata || 'Giriş yapılamadı.'); return; }
-      kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken);
+      kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken, r.veri.tamamlananSinavlar);
     };
     const kodBilgisiGoster = (veri, amac) => {
       kioskHesap.kodAmac = amac;
@@ -8576,7 +8591,7 @@
       }
       const r = await kioskHesapApi(kioskHesap.kodAmac === 'sifirlama' ? 'sifre-sifirla-onayla' : 'kayit-onayla', govde);
       if (!r.ok) { kioskHesapMesaj(r.veri.hata || 'Kod doğrulanamadı.'); return; }
-      kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken);
+      kioskHesapGirisTamam(kioskHesap.ogrNo, r.veri.adSoyad, r.veri.girisToken, r.veri.tamamlananSinavlar);
     };
     const devamB = bekletDugme(devam, 'btn-kiosk-h-devam', 'Bakılıyor…');
     const girisB = bekletDugme(giris, 'btn-kiosk-h-giris', 'Giriş yapılıyor…');
@@ -14452,6 +14467,14 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
           let veri = null;
           try { veri = await yanit.json(); } catch (_) {}
 
+          // İhlal sınırı (sunucu 403 + ihlalKilidi döner): oturum hatası DEĞİL — sınav teslim edilir, fiş ve kırmızı bitiş kartı gösterilir.
+          // Eskiden aşağıdaki 401/403 dalı öğrenciyi fişsiz giriş ekranına atıyordu (30 öğrenci 2. tur, 9990147).
+          if (veri && veri.ihlalKilidi) {
+            if (btnKilitle) btnKilitle.disabled = false;
+            isleSunucuIhlalYaniti(veri);
+            return;
+          }
+
           if (yanit.status === 401 || yanit.status === 403) {
             if (btnKilitle) btnKilitle.disabled = false;
             C.temizleGuvenliInterval('kiosk-sayac');
@@ -14473,7 +14496,6 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
           // 409: bu soru sunucuda zaten kayıtlı (önceki deneme yazdı, yanıt ulaşmadı) — takılmadan devam edilir
           if (!yanit.ok && yanit.status !== 409) {
             if (btnKilitle) btnKilitle.disabled = false;
-            if (veri && veri.ihlalKilidi) { isleSunucuIhlalYaniti(veri); return; }
             const uyariKutu = document.getElementById('kiosk-ihlal-uyari-kutusu');
             if (uyariKutu) {
               uyariKutu.textContent = (veri && veri.hata)
@@ -14541,7 +14563,7 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       }
 
       if (ot.maksIhlal > 0 && ot.ihlalSayisi >= ot.maksIhlal) {
-        bitirKioskOturumu(`Sekme İhlali Sınırı Aşıldı (${olayTuru})`);
+        bitirKioskOturumu(`Sekme İhlali Sınırı Aşıldı (${olayTuru})`, { ihlalle: true });
       }
     };
 
