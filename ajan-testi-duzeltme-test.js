@@ -589,6 +589,67 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('"Değiştir" numarayı yeniden yazılabilir yapar, sonraki adım kapanır', !no11b.kilitli && no11b.devam && !no11b.sonraki, JSON.stringify(no11b));
     kontrol('Kolay kullanım senaryosunda JS hatası yok', hata11.length === 0, hata11.join(' | '));
     await ctx11.close();
+
+    // ── 12) Sınav bilgileri doğru: eksik soru uyarısı, öğrencide gerçek soru sayısı/ders adı, delil paneli sunucudan ──
+    const ctx12 = await tarayici.createBrowserContext();
+    const h12 = await ctx12.newPage();
+    await h12.setViewport({ width: 1366, height: 860 });
+    const hata12 = [];
+    h12.on('pageerror', (e) => hata12.push(e.message));
+    h12.on('dialog', async (dl) => { await dl.accept(); });
+    await h12.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await h12.type('#hoca-giris-kullanici', 'hoca');
+    await h12.type('#hoca-giris-sifre', 'Demo!Hoca2026');
+    await h12.click('#btn-hoca-giris-yap');
+    await bekle(1500);
+    await h12.evaluate(() => { const k = document.getElementById('btn-modal-hoca-kapat'); const m = document.getElementById('modal-hoca-giris'); if (m && m.style.display !== 'none' && k) k.click(); });
+    await h12.evaluate(() => { const b = document.getElementById('btn-ornek-dersle-dene'); if (b && b.offsetParent) b.click(); });
+    await bekle(1500);
+    await h12.evaluate(() => document.querySelector('.sekme-btn[data-sekme="sekme-online"]').click());
+    await bekle(2000);
+    const sunucuLog12 = (await api('/api/kiosk-log-indir?format=json&sinavId=TUMU', undefined, hb)).v.loglar || [];
+    const sunucuIhlal12 = sunucuLog12.filter((l) => /^IHLAL_/.test(l.olayTuru)).length;
+    const rozet12 = await h12.$eval('#rozet-delil-log-sayisi', (e) => e.textContent.trim());
+    kontrol('Delil paneli öğrenci cihazlarından gelen sunucu kayıtlarını sayar (0 Log değil)', sunucuIhlal12 > 0 && rozet12 === `${sunucuLog12.length} Log (${sunucuIhlal12} İhlal)`, `${rozet12} · sunucu ${sunucuLog12.length}/${sunucuIhlal12}`);
+    // TXT indirme de sunucu kayıtlarını içerir
+    await h12.evaluate(() => { window.__indirilen = []; const eskiUrl = URL.createObjectURL; URL.createObjectURL = function (b) { if (b && b.text) window.__indirilen.push(b.text()); return eskiUrl.call(URL, b); }; const eski = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.download) return; return eski.call(this); }; });
+    await h12.evaluate(() => document.getElementById('btn-delil-log-txt-indir').click());
+    await bekle(1200);
+    const txt12 = await h12.evaluate(async () => (await Promise.all(window.__indirilen)).join('\n'));
+    const ihlalliNo12 = (sunucuLog12.find((l) => /^IHLAL_/.test(l.olayTuru)) || {}).ogrNo || 'YOK';
+    kontrol('İndirilen resmi delil raporu sunucu kayıtlarını içerir', txt12.includes(ihlalliNo12), `uzunluk=${txt12.length} aranan=${ihlalliNo12}`);
+    // Bankada olmayandan fazla D/Y iste → uyarı + listede gerçek sayı
+    const yaz12 = async (id, deger) => h12.evaluate((i, v) => { const e = document.getElementById(i); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, id, deger);
+    await yaz12('online-sinav-kodu', 'AJAN-EKSIK');
+    await yaz12('online-sinav-baslik', 'Eksik Soru Testi');
+    await yaz12('online-dy-sayisi', '30');
+    await yaz12('online-test-sayisi', '5');
+    await h12.evaluate(() => document.getElementById('btn-online-baslat').click());
+    await bekle(2500);
+    const sd12 = (await api('/api/online-sinav-durum')).v;
+    const bilgi12 = await h12.$eval('#etiket-online-tanim-bilgi', (e) => e.textContent);
+    const satir12 = await h12.evaluate(() => { const r = [...document.querySelectorAll('#tablo-tanimli-online-sinavlar tr')].find((t) => t.textContent.includes('AJAN-EKSIK')); return r ? r.textContent.replace(/\s+/g, ' ') : ''; });
+    kontrol('Bankada yeterli soru yoksa öğretmen açık uyarı görür', sd12.sinavId === 'AJAN-EKSIK' && /Bankada yeterli soru yok/.test(bilgi12) && /30 D\/Y istendi/.test(bilgi12) && bilgi12.includes(`${sd12.soruSayisi} soruyla`), `${bilgi12} · sunucu=${sd12.soruSayisi}`);
+    kontrol('Sınav listesinde gerçek soru sayısı ve "istendi" notu', satir12.includes(`${sd12.soruSayisi} Soru`) && /35 istendi/.test(satir12), satir12);
+    kontrol('Eksik soru senaryosunda JS hatası yok', hata12.length === 0, hata12.join(' | '));
+    await ctx12.close();
+    // Öğrenci cihazı: formun hazır değerleri (10+10, GENEL) değil, sunucunun bilgisi
+    const ctx12b = await tarayici.createBrowserContext();
+    const o12 = await ctx12b.newPage();
+    await o12.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    await o12.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await o12.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(400);
+    await o12.type('#kiosk-h-ogr-no', '2023104035');
+    await o12.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await o12.type('#kiosk-h-sifre', 'Ajan.Test2032');
+    await o12.click('#btn-kiosk-h-giris');
+    await bekle(1800);
+    const kart12 = await o12.evaluate(() => { const k = document.getElementById('kiosk-ogrenci-sinav-listesi'); return k ? k.textContent.replace(/\s+/g, ' ') : ''; });
+    await ctx12b.close();
+    kontrol('Öğrenci kartında sunucunun gerçek soru sayısı var, hazır 10+10 yok', kart12.includes(`Soru: ${sd12.soruSayisi}`) && !/10 DY, 10 Test/.test(kart12), kart12.slice(0, 240));
+    kontrol('Öğrenci kartında "GENEL — Genel Ders" yerine dersin adı', !kart12.includes('Genel Ders') && (!sd12.dersAd || kart12.includes(sd12.dersAd)), `dersAd=${sd12.dersAd} · ${kart12.slice(0, 160)}`);
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {
