@@ -387,6 +387,58 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('İhlal sınırında biten sınav panelde "ihlal-siniri" olarak kaydedilir', tan.kod === 200 && bit7.kod === 200 && s7 && s7.teslimSebebi === 'ihlal-siniri' && s7.otomatikTeslim === true, JSON.stringify([tan.kod, bit7.kod, s7 && s7.teslimSebebi]));
     const l7 = ((await api('/api/kiosk-log-indir?sinavId=AJAN-SEBEP', undefined, hb)).v.loglar || []).filter((l) => l.ogrNo === '2023104034');
     kontrol('Öğrencinin delil zinciri GENESIS ile başlar ve tek çizgi', l7.length >= 2 && l7[0].oncekiHash === 'GENESIS-00000000' && l7.every((l, i) => i === 0 || l.oncekiHash === l7[i - 1].olayHash), JSON.stringify(l7.map((l) => [l.olayTuru, String(l.oncekiHash).slice(0, 6)])));
+
+    // ── 8) İhlal uyarısı sade ve kalan hakkı söyler; sunucunun saydığı ihlalde de uyarı çıkar ──
+    const tan8 = await api('/api/online-sinav-tanimla', { sinavId: 'AJAN-UYARI', baslik: 'Uyarı Testi', sureDk: 30, aktif: true, maksIhlal: 3 }, hb);
+    const ctx8 = await tarayici.createBrowserContext();
+    const s8 = await ctx8.newPage();
+    await s8.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata8 = [];
+    s8.on('pageerror', (e) => hata8.push(e.message));
+    s8.on('dialog', async (dl) => { hata8.push(`dialog: ${dl.message()}`); await dl.dismiss(); });
+    await s8.setRequestInterception(true);
+    let sahteKesinti = false;
+    s8.on('request', async (req) => {
+      if (sahteKesinti && req.method() === 'POST' && req.url().includes('/api/ogrenci-nabiz')) {
+        sahteKesinti = false;
+        return req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ihlalSayisi: 2, maksIhlal: 3, kilitli: false, kesinti: true, sonIhlalTuru: 'IHLAL_NABIZ_KESINTISI', kalanMs: 600000 }) });
+      }
+      return req.continue();
+    });
+    const uyari8 = () => s8.evaluate(() => { const k = document.getElementById('kiosk-ihlal-uyari-kutusu'); return k && !k.hidden ? k.textContent.replace(/\s+/g, ' ').trim() : ''; });
+    await s8.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await s8.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(500);
+    await s8.type('#kiosk-h-ogr-no', '2023104035');
+    await s8.click('#btn-kiosk-h-devam');
+    await bekle(500);
+    await s8.type('#kiosk-h-sifre', 'Ajan.Test2032');
+    await s8.click('#btn-kiosk-h-giris');
+    await bekle(800);
+    await s8.click('#kiosk-okudum-onay');
+    await s8.click('#btn-kiosk-oturum-baslat');
+    await bekle(1500);
+    const kopyala = () => s8.evaluate(() => document.getElementById('kiosk-soru-icerik').dispatchEvent(new Event('copy', { bubbles: true, cancelable: true })));
+    await kopyala();
+    await bekle(500);
+    const u1 = await uyari8();
+    kontrol('1. ihlal uyarısı: ne olduğu + "2 hakkın kaldı; 3. ihlalde sınavın otomatik biter"', tan8.kod === 200 && /^⚠️ 1\. ihlal: kopyalama, yapıştırma ya da sağ tık denedin\. 2 hakkın kaldı; 3\. ihlalde sınavın otomatik biter\.$/.test(u1), u1);
+    kontrol('Uyarıda teknik mühür / İngilizce terim yok', !/Mühür|KİOSK|visibilitychange|Fullscreen|#[0-9A-F]{6}/.test(u1), u1);
+    sahteKesinti = true;
+    await s8.evaluate(() => window.__kioskNabizGonder && window.__kioskNabizGonder());
+    for (let i = 0; i < 30 && sahteKesinti; i++) await bekle(1000);
+    await bekle(400);
+    const u2 = await uyari8();
+    const sayac8 = await s8.evaluate(() => (document.getElementById('kiosk-ihlal-sayac') || {}).textContent || '');
+    kontrol('Sunucunun saydığı bağlantı kesintisinde de uyarı çıkar (SON UYARI, sayaç 2 / 3)', /^⚠️ SON UYARI — 2\. ihlal: sınav bağlantın 1 dakikadan uzun kesildi\. Bir ihlal daha olursa sınavın otomatik biter\.$/.test(u2) && /2 \/ 3/.test(sayac8), `${u2} | ${sayac8}`);
+    const renk8 = await s8.evaluate(() => getComputedStyle(document.getElementById('kiosk-ihlal-uyari-kutusu')).fontWeight);
+    kontrol('Son uyarı kalın ve belirgin', Number(renk8) >= 700, renk8);
+    await kopyala();
+    await bekle(2500);
+    const kart8 = await s8.evaluate(() => ((document.getElementById('kiosk-bitis-kart') || {}).textContent || '').replace(/\s+/g, ' ').trim());
+    kontrol('3. ihlalde sınav biter, kırmızı ihlal kartı çıkar', /⛔ Sınavın ihlal sınırı aşıldığı için sonlandırıldı/.test(kart8), kart8.slice(0, 120));
+    kontrol('Uyarı senaryosunda JS hatası / uyarı penceresi yok', hata8.length === 0, hata8.join(' | '));
+    await ctx8.close();
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {

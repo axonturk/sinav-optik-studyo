@@ -598,9 +598,10 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
         'Kiosk 503 Teslim: Sahte başarı/fiş gösterilmez ve "Teslimi Tekrar Dene" düğmesi sunulur',
         !/teslim edildi|Güvenle Tamamlandı/.test(durum503Bitir.icerik) &&
           !durum503Bitir.icerik.includes('#TESLIM-') &&
-          !durum503Bitir.hocaTablo.includes('2026999503') &&
+          // Öğretmen tablosu sunucudan yenilenince öğrenci "Sınavda" görünebilir (doğru bilgi); ama "teslim etti" ya da fiş OLMAMALI
+          !/2026999503[^📜]*(Teslim etti|#TESLIM-)/.test(durum503Bitir.hocaTablo) &&
           durum503Bitir.tekrarBtnVar,
-        `tekrarBtn=${durum503Bitir.tekrarBtnVar} tabloda=${durum503Bitir.hocaTablo.includes('2026999503')} | ${durum503Bitir.icerik.replace(/\s+/g, ' ').slice(0, 160)}`
+        `tekrarBtn=${durum503Bitir.tekrarBtnVar} tabloda=${durum503Bitir.hocaTablo.includes('2026999503')} [${(durum503Bitir.hocaTablo.match(/.{0,80}2026999503.{0,120}/s) || [''])[0].replace(/\s+/g, ' ')}] | ${durum503Bitir.icerik.replace(/\s+/g, ' ').slice(0, 160)}`
       );
       bitirDurumKodu = null;
       await sayfa.click('#btn-kiosk-teslim-tekrar');

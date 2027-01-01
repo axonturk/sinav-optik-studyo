@@ -2522,11 +2522,13 @@ export default {
             mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
             await kaydetOgrenciOturumuD1(env, mevcutToken, mevcutOt, true);
             let devamIhlal = null;
+            let uzunKopmaIhlali = false;
             if (hesapDogrulandi) {
               const ihkD = await okuSinavIhlalKaydi(env, mevcutToken);
               const kp = Cekirdek.isleSinavKopmasi(ihkD, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
               await yazSinavIhlalKaydi(env, mevcutToken, kp.kayit);
               devamIhlal = kp.kayit;
+              uzunKopmaIhlali = Boolean(kp.uzun);
             } else {
               devamIhlal = await okuSinavIhlalKaydi(env, mevcutToken);
             }
@@ -2541,6 +2543,7 @@ export default {
               maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
               tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
               ihlalSayisi: Number(devamIhlal && devamIhlal.ihlalSayisi) || 0,
+              uzunKopmaIhlali,
               mevcutOturumDevam: true
             });
           }
@@ -2772,7 +2775,7 @@ export default {
         const ihk = await okuSinavIhlalKaydi(env, token);
         const nb = Cekirdek.isleSinavNabzi(ihk, Date.now(), maks);
         await yazSinavIhlalKaydi(env, token, nb.kayit);
-        return gonderJson(200, { ihlalSayisi: Number(nb.kayit.ihlalSayisi) || 0, maksIhlal: maks, kilitli: Boolean(nb.kayit.kilitli), kesinti: nb.kesinti, kalanMs: Math.max(0, oturum.bitisMs - Date.now()) });
+        return gonderJson(200, { ihlalSayisi: Number(nb.kayit.ihlalSayisi) || 0, maksIhlal: maks, kilitli: Boolean(nb.kayit.kilitli), kesinti: nb.kesinti, sonIhlalTuru: (Array.isArray(nb.kayit.ihlaller) && nb.kayit.ihlaller.length ? String(nb.kayit.ihlaller[nb.kayit.ihlaller.length - 1].tur || '') : ''), kalanMs: Math.max(0, oturum.bitisMs - Date.now()) });
       } catch (err) {
         return sunucuHataYaniti(err);
       }
