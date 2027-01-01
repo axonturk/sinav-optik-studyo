@@ -303,7 +303,7 @@ function kontrol(ad, kosul, detay = '') {
     await ctx2.close();
 
     // 5-7. senaryoların öğrencileri sınıf listesine eklenir (sahte numaralar)
-    await api('/api/ogrenci-qr-senkron', { oturumKodu: 'GENEL', ogrenciler: ['2023104033', '2023104034', '2023104035', '2023104036', '2023104037'].map((n) => ({ ogrNo: n, adSoyad: `Ajan Ek ${n.slice(-2)}`, bolum: 'Test' })) }, hb);
+    await api('/api/ogrenci-qr-senkron', { oturumKodu: 'GENEL', ogrenciler: ['2023104033', '2023104034', '2023104035', '2023104036', '2023104037', '2023104038'].map((n) => ({ ogrNo: n, adSoyad: `Ajan Ek ${n.slice(-2)}`, bolum: 'Test' })) }, hb);
 
     // ── 5) 30 öğrenci 2. tur: teslim edilmiş sınava BAŞKA cihazdan yeniden giriş (9990152) ──
     const ctx3 = await tarayici.createBrowserContext();
@@ -515,6 +515,80 @@ function kontrol(ad, kosul, detay = '') {
     await bekle(3200);
     const sonra10 = (await gonder10('IHLAL_SEKME_UYGULAMA')).v.ihlalSayisi;
     kontrol('Sunucu: 3 sn sonraki çıkış yeni ihlaldir', sonra10 === 3, String(sonra10));
+
+    // ── 11) Kolay kullanım: öğretmen kod şeridi, numara ekranda kalır, şifre gözü ──
+    const yetkisiz11 = await api('/api/ogrenci-hesap/bekleyen-kodlar');
+    kontrol('Kod şeridi isteği öğretmen oturumu olmadan 401', yetkisiz11.kod === 401, String(yetkisiz11.kod));
+    const ctx11 = await tarayici.createBrowserContext();
+    const h11 = await ctx11.newPage();
+    await h11.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+    const hata11 = [];
+    h11.on('pageerror', (e) => hata11.push(e.message));
+    h11.on('dialog', async (dl) => { await dl.dismiss(); });
+    await h11.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    await h11.type('#hoca-giris-kullanici', 'hoca');
+    await h11.type('#hoca-giris-sifre', 'Demo!Hoca2026');
+    // Göz: şifre görünür olur, tekrar basınca gizlenir
+    await h11.click('#hoca-giris-sifre + .sifre-goz-btn');
+    const acik11 = await h11.$eval('#hoca-giris-sifre', (e) => e.type);
+    await h11.click('#hoca-giris-sifre + .sifre-goz-btn');
+    const kapali11 = await h11.$eval('#hoca-giris-sifre', (e) => e.type);
+    const gozSayisi = await h11.$$eval('.sifre-goz-btn', (b) => b.length);
+    const sifreSayisi = await h11.$$eval('input[data-sifre-goz]', (b) => b.length);
+    kontrol('Göz düğmesi şifreyi gösterir / gizler; her şifre kutusunda var', acik11 === 'text' && kapali11 === 'password' && gozSayisi === sifreSayisi && gozSayisi >= 10, `${acik11}/${kapali11} göz=${gozSayisi} kutu=${sifreSayisi}`);
+    const etiket11 = await h11.$eval('#hoca-giris-sifre + .sifre-goz-btn', (b) => b.getAttribute('aria-label'));
+    kontrol('Göz düğmesinin ekran okuyucu etiketi var', etiket11 === 'Şifreyi göster', etiket11);
+    await h11.click('#hoca-giris-sifre + .sifre-goz-btn'); // açık bırak: girişte kendiliğinden gizlenmeli
+    await h11.click('#btn-hoca-giris-yap');
+    await bekle(1500);
+    kontrol('Girişte açık bırakılan şifre kendiliğinden gizlenir', (await h11.$eval('#hoca-giris-sifre', (e) => e.type)) === 'password');
+    const s8Sifre = await (async () => { const c = await tarayici.createBrowserContext(); const sp = await c.newPage(); await sp.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' }); await sp.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click()); await bekle(400); await sp.type('#kiosk-h-ogr-no', '2023104035'); await sp.click('#btn-kiosk-h-devam'); await bekle(500); await sp.type('#kiosk-h-sifre', 'Ajan.Test2032'); await sp.click('#kiosk-h-sifre + .sifre-goz-btn'); await sp.click('#btn-kiosk-h-giris'); await bekle(900); const r = await sp.$eval('#kiosk-h-sifre', (e) => ({ tur: e.type, uzunluk: e.value.length })); await c.close(); return r; })();
+    kontrol('Öğrenci girişinden sonra şifre gizlenir ve kutu boşaltılır', s8Sifre.tur === 'password' && s8Sifre.uzunluk === 0, JSON.stringify(s8Sifre));
+    await h11.evaluate(() => { const k = document.getElementById('btn-modal-hoca-kapat'); const m = document.getElementById('modal-hoca-giris'); if (m && m.style.display !== 'none' && k) k.click(); });
+    // Telefonda üst çubuk: az kullanılanlar "⋯" arkasında, hiçbir düğme üst üste binmez
+    const gor11 = (id) => h11.evaluate((i) => { const e = document.getElementById(i); return Boolean(e && e.offsetParent !== null && getComputedStyle(e).display !== 'none'); }, id);
+    const ekOnce = { ek: await gor11('btn-baglam-ek'), sil: await gor11('btn-aktif-dersi-sil'), donem: await gor11('aktif-donem-sec') };
+    await h11.click('#btn-baglam-ek'); await bekle(200);
+    const ekSonra = { sil: await gor11('btn-aktif-dersi-sil'), donem: await gor11('aktif-donem-sec'), basit: await gor11('btn-gorunum-modu') };
+    const cakisma11 = await h11.evaluate(() => { const r = [...document.querySelectorAll('#sabit-kayit-onay-cubuk .sabit-kayit-ic *')].filter((e) => e.offsetParent && e.matches('button, select, .rozet, .kayit-durum-etiket')).map((e) => e.getBoundingClientRect()); let n = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) { const a = r[i], c = r[j]; if (a.left < c.right - 1 && c.left < a.right - 1 && a.top < c.bottom - 1 && c.top < a.bottom - 1) n++; } return n + (document.documentElement.scrollWidth > innerWidth + 1 ? 100 : 0); });
+    await h11.click('#btn-baglam-ek');
+    kontrol('Telefonda "⋯" az kullanılanları gizler/açar, üst çubukta çakışma yok', ekOnce.ek && !ekOnce.sil && !ekOnce.donem && ekSonra.sil && ekSonra.donem && ekSonra.basit && cakisma11 === 0, JSON.stringify({ ekOnce, ekSonra, cakisma11 }));
+    await h11.evaluate(() => { const b = document.getElementById('btn-ornek-dersle-dene'); if (b && b.offsetParent) b.click(); });
+    await bekle(1500);
+    const oku11 = await h11.evaluate(() => { const a = document.getElementById('btn-telefon-kagit-oku'); const r = a.getBoundingClientRect(); return { gorunur: a.offsetParent !== null && r.height >= 44 && r.right <= innerWidth + 1, href: a.getAttribute('href') }; });
+    kontrol('Telefonda "Kağıdı telefonla oku" düğmesi görünür ve seçili sınavın okuyucusunu açar', oku11.gorunur && /^optik-mobil\.html#setup=/.test(oku11.href), JSON.stringify(oku11).slice(0, 160));
+    const masaCtx = await tarayici.createBrowserContext(); const masa = await masaCtx.newPage(); await masa.setViewport({ width: 1366, height: 800 });
+    await masa.goto(`${taban}/index.html`, { waitUntil: 'networkidle0' });
+    const masaGor = await masa.evaluate(() => ({ oku: getComputedStyle(document.getElementById('btn-telefon-kagit-oku')).display, ek: getComputedStyle(document.getElementById('btn-baglam-ek')).display }));
+    await masaCtx.close();
+    kontrol('Masaüstünde "Kağıdı telefonla oku" ve "⋯" görünmez', masaGor.oku === 'none' && masaGor.ek === 'none', JSON.stringify(masaGor));
+    // Öğrenci 2023104038 ilk kayıt kodu istesin → öğretmenin üst şeridinde görünsün
+    await api('/api/ogrenci-hesap/kayit-baslat', { ogrNo: '2023104038', eposta: 'ogr2023104038@deneme.edu.tr', telefon: '0555 000 00 38', sifre: 'Ajan.Test2038', sifreTekrar: 'Ajan.Test2038' });
+    const kod11 = ((await kodlar()).find((x) => x.ogrNo === '2023104038') || {}).kod;
+    await h11.evaluate(() => window.__bekleyenKodSeridiYenile && window.__bekleyenKodSeridiYenile());
+    await bekle(800);
+    const bant11 = await h11.evaluate(() => { const b = document.getElementById('bant-bekleyen-kodlar'); return { gorunur: Boolean(b && !b.hidden && b.offsetParent !== null), metin: b ? b.textContent.replace(/\s+/g, ' ').trim() : '' }; });
+    kontrol('Kod bekleyen öğrenci öğretmenin üst şeridinde görünür (numara + kod)', Boolean(kod11) && bant11.gorunur && bant11.metin.includes('2023104038') && bant11.metin.includes(kod11) && /ilk giriş/.test(bant11.metin), JSON.stringify(bant11));
+    const kendiliginden11 = await h11.evaluate(() => typeof window.__bekleyenKodSeridiYenile === 'function');
+    kontrol('Şerit kendiliğinden yenilenir (Yenile düğmesi gerekmez)', kendiliginden11);
+    // Aynı cihazda öğrenci ekranı açılırsa şerit gizlenir (kod öğrenciye görünmez)
+    await h11.evaluate(() => document.getElementById('btn-kiosk-ogrenci-modu').click());
+    await bekle(600);
+    const ogrBant11 = await h11.evaluate(() => { const b = document.getElementById('bant-bekleyen-kodlar'); return Boolean(b && b.offsetParent !== null && !b.hidden); });
+    const ogrMetin11 = await h11.evaluate((k) => document.body.innerText.includes(k), kod11 || 'YOK');
+    kontrol('Öğrenci ekranında şerit ve kod görünmez', !ogrBant11 && !ogrMetin11, `bant=${ogrBant11} kodSayfada=${ogrMetin11}`);
+    // Numara ekranda kalır, kilitlenir; "Değiştir" ile düzenlenir
+    await h11.type('#kiosk-h-ogr-no', '2023104038');
+    await h11.click('#btn-kiosk-h-devam');
+    await bekle(700);
+    const no11 = await h11.evaluate(() => { const n = document.getElementById('kiosk-h-ogr-no'); const g = (id) => { const e = document.getElementById(id); return Boolean(e && !e.hidden && e.offsetParent !== null); }; return { gorunur: g('kiosk-h-ogr-no'), kilitli: n.readOnly, deger: n.value, devam: g('btn-kiosk-h-devam'), degistir: g('btn-kiosk-h-numara-degistir'), kayit: g('kiosk-h-adim-kayit') || g('kiosk-h-adim-kod') }; });
+    kontrol('Sonraki adımda numara görünür ve kilitli; "Değiştir" var, "Devam" yok', no11.gorunur && no11.kilitli && no11.deger === '2023104038' && !no11.devam && no11.degistir && no11.kayit, JSON.stringify(no11));
+    await h11.click('#btn-kiosk-h-numara-degistir');
+    await bekle(300);
+    const no11b = await h11.evaluate(() => { const g = (id) => { const e = document.getElementById(id); return Boolean(e && !e.hidden && e.offsetParent !== null); }; return { kilitli: document.getElementById('kiosk-h-ogr-no').readOnly, devam: g('btn-kiosk-h-devam'), sonraki: g('kiosk-h-adim-kayit') || g('kiosk-h-adim-kod') || g('kiosk-h-adim-giris') }; });
+    kontrol('"Değiştir" numarayı yeniden yazılabilir yapar, sonraki adım kapanır', !no11b.kilitli && no11b.devam && !no11b.sonraki, JSON.stringify(no11b));
+    kontrol('Kolay kullanım senaryosunda JS hatası yok', hata11.length === 0, hata11.join(' | '));
+    await ctx11.close();
   } catch (e) {
     kontrol('Test akışı hatasız tamamlanır', false, e && e.stack);
   } finally {

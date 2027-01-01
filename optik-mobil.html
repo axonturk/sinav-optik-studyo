@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Cep Optik Okuyucu (Mobil OMR)</title>
-  <link rel="stylesheet" href="ortak.css?v=20270101j" />
+  <link rel="stylesheet" href="ortak.css?v=20270101k" />
   <style>
     html, body {
       margin: 0;
@@ -1075,7 +1075,7 @@
   </div>
 
   <script src="qrcode-generator.js"></script>
-  <script src="guvenlik-ve-veri.js?v=20270101j"></script>
+  <script src="guvenlik-ve-veri.js?v=20270101k"></script>
   <script>
     (function () {
       'use strict';
@@ -2335,6 +2335,9 @@
           if (lTok) return lTok;
           const hOturum = JSON.parse(sessionStorage.getItem('HOCA_AKTIF_OTURUM_V1') || 'null');
           if (hOturum && hOturum.token) return hOturum.token;
+          // Öğretmen telefonda stüdyodan "Kağıdı telefonla oku" ile geldiyse aynı sekmenin öğretmen oturumu kullanılır (yeniden giriş istenmez)
+          const stdTok = sessionStorage.getItem('hoca_token');
+          if (stdTok) return stdTok;
         } catch (_) {}
         return '';
       }

@@ -1471,6 +1471,12 @@ function istekIsleyici(req, res) {
   if (req.method === 'GET' && yol === '/api/ogrenci-hesap/ayar') {
     return gonderJson(res, 200, { hesapZorunlu: ogrenciHesabiZorunluMu(), epostaHazir: epostaServisiHazirMi() });
   }
+  if (req.method === 'GET' && yol === '/api/ogrenci-hesap/bekleyen-kodlar') {
+    const token = cozHocaTokenIstekten(req, null, urlNesne);
+    if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(res, 401, { hata: 'Öğretmen oturumu gerekli.' });
+    if (epostaServisiHazirMi()) return gonderJson(res, 200, { kodlar: [], epostaHazir: true });
+    return gonderJson(res, 200, { kodlar: Cekirdek.ozetleBekleyenKodlar(sunucuDurumu.ogrenciBekleyenKodlar, Date.now()), epostaHazir: false });
+  }
   if (yol === '/api/ogrenci-hesap/hoca-liste' || yol === '/api/ogrenci-hesap/hoca-sifirla') {
     okuJsonGovde(req)
       .catch(() => ({}))

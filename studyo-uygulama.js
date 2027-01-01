@@ -4665,6 +4665,8 @@
       const linkQrAc = document.getElementById('link-qr-dogrudan-ac');
       const linkBaglanAc = document.getElementById('link-baglanti-qr-ac');
       if (linkMobil) linkMobil.href = siniriKoruyanHref;
+      const linkTelefonOku = document.getElementById('btn-telefon-kagit-oku');
+      if (linkTelefonOku) linkTelefonOku.href = siniriKoruyanHref;
       if (linkQrAc) linkQrAc.href = siniriKoruyanUrl;
       if (linkBaglanAc && typeof C.uretBaglantiQrPaketi === 'function') {
         const aktifDersNesne = (durum.dersler || []).find((d) => d.id === durum.aktifDersId) || null;
@@ -4899,6 +4901,8 @@
     if (telefonBagliMi()) return;
     if (typeof navigator !== 'undefined' && navigator.webdriver) return;
     if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+    // Öğretmen zaten telefondaysa "telefonu bağla" karekodu anlamsız: kendiliğinden açılmaz (menüdeki düğme yine çalışır)
+    if (window.matchMedia && window.matchMedia('(pointer: coarse) and (max-width: 820px)').matches) return;
     try { if (sessionStorage.getItem('TELEFON_BAGLA_ERTELENDI_V1')) return; } catch (_) {}
     try { sessionStorage.setItem('TELEFON_BAGLA_ERTELENDI_V1', '1'); } catch (_) {}
     setTimeout(() => {
@@ -8392,6 +8396,44 @@
     return { ok: yanit.ok, kod: yanit.status, veri };
   }
 
+  /* Şifre kutularına 👁 göster/gizle düğmesi. Giriş yapılınca, sınav başlayınca ya da adım değişince açık şifre yeniden gizlenir
+     (sınıfta ekranda açık şifre kalmasın). */
+  function gizleTumSifreler() {
+    document.querySelectorAll('input[data-sifre-goz]').forEach((inp) => {
+      inp.type = 'password';
+      const btn = inp.parentElement && inp.parentElement.querySelector('.sifre-goz-btn');
+      if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.setAttribute('aria-label', 'Şifreyi göster'); btn.title = 'Şifreyi göster'; btn.textContent = '👁'; }
+    });
+  }
+  function kurSifreGozleri(kok = document) {
+    kok.querySelectorAll('input[type="password"]:not([data-sifre-goz])').forEach((inp) => {
+      inp.setAttribute('data-sifre-goz', '1');
+      const sarmal = document.createElement('span');
+      sarmal.className = 'sifre-kutu';
+      inp.parentNode.insertBefore(sarmal, inp);
+      sarmal.appendChild(inp);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sifre-goz-btn';
+      btn.textContent = '👁';
+      btn.setAttribute('aria-pressed', 'false');
+      btn.setAttribute('aria-label', 'Şifreyi göster');
+      btn.title = 'Şifreyi göster';
+      if (inp.id) btn.setAttribute('aria-controls', inp.id);
+      btn.addEventListener('mousedown', (e) => e.preventDefault()); // dokununca klavye/odak kutudan kaçmasın
+      btn.addEventListener('click', () => {
+        const acik = inp.type === 'password';
+        inp.type = acik ? 'text' : 'password';
+        btn.setAttribute('aria-pressed', acik ? 'true' : 'false');
+        btn.setAttribute('aria-label', acik ? 'Şifreyi gizle' : 'Şifreyi göster');
+        btn.title = acik ? 'Şifreyi gizle' : 'Şifreyi göster';
+        btn.textContent = acik ? '🙈' : '👁';
+      });
+      sarmal.appendChild(btn);
+    });
+  }
+  window.__gizleTumSifreler = gizleTumSifreler;
+
   function kioskHesapMesaj(metin, tur = 'hata') {
     const el = document.getElementById('kiosk-h-mesaj');
     if (!el) return;
@@ -8401,10 +8443,19 @@
   }
 
   function kioskHesapAdimGoster(adim) {
+    // Numara kutusu sonraki adımlarda da görünür kalır (öğrenci hangi numarayla girdiğini görür); yalnızca kilitlenir.
     ['numara', 'giris', 'kayit', 'kod'].forEach((a) => {
       const el = document.getElementById(`kiosk-h-adim-${a}`);
-      if (el) el.hidden = a !== adim;
+      if (el) el.hidden = a !== 'numara' && a !== adim;
     });
+    const noInput = document.getElementById('kiosk-h-ogr-no');
+    const devamBtn = document.getElementById('btn-kiosk-h-devam');
+    const degistirBtn = document.getElementById('btn-kiosk-h-numara-degistir');
+    const numaraAdimi = adim === 'numara';
+    if (noInput) { noInput.readOnly = !numaraAdimi; noInput.classList.toggle('kiosk-h-no-kilitli', !numaraAdimi); }
+    if (devamBtn) devamBtn.hidden = !numaraAdimi;
+    if (degistirBtn) degistirBtn.hidden = numaraAdimi;
+    if (!numaraAdimi) gizleTumSifreler();
     kioskHesapMesaj('');
     const odak = { numara: 'kiosk-h-ogr-no', giris: 'kiosk-h-sifre', kayit: 'kiosk-h-eposta', kod: 'kiosk-h-kod' }[adim];
     setTimeout(() => { const el = document.getElementById(odak); if (el) el.focus(); }, 30);
@@ -8420,6 +8471,9 @@
   }
   function kioskHesapGirisTamam(ogrNo, adSoyad, girisToken, tamamlanan) {
     const form = document.getElementById('kiosk-giris-formu');
+    gizleTumSifreler();
+    // Giriş tamam: şifre ve kod kutuları boşaltılır (aynı cihazı sonra kullanan öğrenci göremesin)
+    ['kiosk-h-sifre', 'kiosk-h-sifre-1', 'kiosk-h-sifre-2', 'kiosk-h-kod', 'kiosk-h-yeni-1', 'kiosk-h-yeni-2'].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ''; });
     durum.kioskGirisToken = girisToken || '';
     try { sessionStorage.setItem('KIOSK_OGR_GIRIS_V1', JSON.stringify({ ogrNo, adSoyad, girisToken, tamamlanan: [] })); } catch (_) {}
     // Sunucu "bu sınavı zaten teslim ettin" dediyse (başka cihaz, yenilenen sayfa) kurallar ve "Sınava Başla" gizlenir
@@ -8645,8 +8699,12 @@
     tikla('btn-kiosk-h-kod-gonder', bekletDugme(kodGonder, 'btn-kiosk-h-kod-gonder', 'Gönderiliyor…'));
     tikla('btn-kiosk-h-unuttum', bekletDugme(unuttum, 'btn-kiosk-h-unuttum', 'Gönderiliyor…'));
     tikla('btn-kiosk-h-onayla', onaylaB); enter('kiosk-h-kod', onaylaB);
-    tikla('btn-kiosk-h-geri-1', () => kioskHesapAdimGoster('numara'));
-    tikla('btn-kiosk-h-geri-2', () => kioskHesapAdimGoster('numara'));
+    tikla('btn-kiosk-h-numara-degistir', () => {
+      ['kiosk-h-sifre', 'kiosk-h-sifre-1', 'kiosk-h-sifre-2', 'kiosk-h-kod', 'kiosk-h-yeni-1', 'kiosk-h-yeni-2'].forEach((id) => { const el = document.getElementById(id); if (el) el.value = ''; });
+      kioskHesapAdimGoster('numara');
+      const no = document.getElementById('kiosk-h-ogr-no');
+      if (no) no.select();
+    });
     tikla('btn-kiosk-h-geri-3', () => kioskHesapAdimGoster(kioskHesap.kodAmac === 'sifirlama' ? 'giris' : 'kayit'));
     tikla('btn-kiosk-h-cikis', kioskHesapCikis);
   }
@@ -8695,6 +8753,55 @@
           </tr>`).join('')
       : '<tr><td colspan="6" style="color:var(--metin-soluk);">Sunucuda bu derse ait öğrenci listesi yok. Önce online sınavı tanımlayın veya listeyi yükleyin.</td></tr>';
   }
+
+  /* Öğretmen üst şeridi: öğrenci ilk kayıt / şifre yenileme kodu bekliyorsa kod her sekmede görünür, 15 sn'de bir kendiliğinden yenilenir.
+     Öğrenci ekranı (ogrenci-modu) veya sınav (kiosk-aktif) açıkken şerit gizlenir ve istek atılmaz: kod öğrenciye görünmemeli. */
+  function bekleyenKodSeridiGosterilebilirMi() {
+    const b = document.body;
+    return Boolean(sessionStorage.getItem('hoca_token')) && b.classList.contains('hoca-oturum-acik') &&
+      !b.classList.contains('ogrenci-modu') && !b.classList.contains('kiosk-aktif');
+  }
+  function cizBekleyenKodSeridi(kodlar) {
+    const bant = document.getElementById('bant-bekleyen-kodlar');
+    if (!bant) return;
+    const liste = bekleyenKodSeridiGosterilebilirMi() && Array.isArray(kodlar) ? kodlar : [];
+    bant.hidden = liste.length === 0;
+    if (!liste.length) { bant.innerHTML = ''; return; }
+    const gorunen = liste.slice(0, 3);
+    bant.innerHTML = '<span class="bant-kod-baslik">🔑 Kod bekleyen öğrenci</span>' + gorunen.map((k) => {
+      const dk = Math.max(1, Math.ceil(k.kalanSn / 60));
+      return `<span class="bant-kod-satir"><span class="mono">${C.kacisHTML(k.ogrNo)}</span> · ${k.amac === 'sifirlama' ? 'şifre yeniliyor' : 'ilk giriş'} · kod <strong class="mono bant-kod">${C.kacisHTML(k.kod)}</strong> <span class="bant-kod-sure">(${dk} dk)</span></span>`;
+    }).join('') + (liste.length > gorunen.length ? `<span class="bant-kod-satir">ve ${liste.length - gorunen.length} öğrenci daha — Öğrenciler sekmesinde</span>` : '');
+  }
+  let bekleyenKodIstekSuruyor = false;
+  async function yenileBekleyenKodSeridi() {
+    if (!bekleyenKodSeridiGosterilebilirMi()) { cizBekleyenKodSeridi([]); return; }
+    if (bekleyenKodIstekSuruyor || document.hidden) return;
+    bekleyenKodIstekSuruyor = true;
+    try {
+      const y = await fetch('/api/ogrenci-hesap/bekleyen-kodlar', { headers: { Authorization: `Bearer ${sessionStorage.getItem('hoca_token') || ''}` }, cache: 'no-store' });
+      const v = await y.json().catch(() => ({}));
+      cizBekleyenKodSeridi(y.ok ? v.kodlar : []);
+    } catch (_) {
+      // Ağ yoksa şerit olduğu gibi kalır; bir sonraki turda yeniden denenir
+    } finally {
+      bekleyenKodIstekSuruyor = false;
+    }
+  }
+  function kurBekleyenKodSeridi() {
+    yenileBekleyenKodSeridi();
+    setInterval(yenileBekleyenKodSeridi, 15000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) yenileBekleyenKodSeridi(); });
+    // Öğretmen girişi / çıkışı ya da öğrenci ekranına geçiş olunca hemen güncelle
+    let sonGosterilebilir = bekleyenKodSeridiGosterilebilirMi();
+    new MutationObserver(() => {
+      const simdi = bekleyenKodSeridiGosterilebilirMi();
+      if (simdi === sonGosterilebilir) return;
+      sonGosterilebilir = simdi;
+      yenileBekleyenKodSeridi();
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
+  window.__bekleyenKodSeridiYenile = yenileBekleyenKodSeridi;
 
   function bagliOgrenciHesaplariPaneli() {
     const yenile = document.getElementById('btn-ogrenci-hesaplari-yenile');
@@ -14391,6 +14498,20 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     uretCihazDonanimParmakIzi();
 
     bagliOgrenciHesaplariPaneli();
+    kurBekleyenKodSeridi();
+    kurSifreGozleri();
+    // Telefonda üst çubuk: az kullanılanlar (kayıt durumu, Basit/Uzman, dersi sil) "⋯" ile açılır
+    (() => {
+      const btn = document.getElementById('btn-baglam-ek');
+      const ic = document.querySelector('#sabit-kayit-onay-cubuk .sabit-kayit-ic');
+      if (!btn || !ic) return;
+      btn.addEventListener('click', () => {
+        const acik = ic.classList.toggle('baglam-ek-acik');
+        btn.setAttribute('aria-expanded', acik ? 'true' : 'false');
+      });
+    })();
+    // Öğretmen girişi / çıkışı, öğrenci ekranı ya da sınav başlangıcı: açık bırakılmış şifre kendiliğinden gizlenir
+    new MutationObserver(() => gizleTumSifreler()).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     document.getElementById('btn-kiosk-ogrenci-modu').addEventListener('click', () => {
       yukleSunucuAktifOnlineSinavDurumu();
       guncelleKioskOgrenciSinavListesiUI();
