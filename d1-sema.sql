@@ -184,8 +184,15 @@ CREATE TABLE IF NOT EXISTS kiosk_delil_loglari (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   sinav_id TEXT,
   zaman_ms INTEGER NOT NULL,
-  kayit_json TEXT NOT NULL
+  kayit_json TEXT NOT NULL,
+  zincir TEXT,        -- sinavId|ogrNo: her öğrencinin zinciri ayrı
+  onceki_hash TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_kiosk_delil_sinav
   ON kiosk_delil_loglari (sinav_id, id);
+-- Aynı halkaya iki kayıt bağlanamaz: zincir dallanmaz
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kiosk_delil_halka
+  ON kiosk_delil_loglari (zincir, onceki_hash) WHERE zincir IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_kiosk_delil_zincir
+  ON kiosk_delil_loglari (zincir, id);

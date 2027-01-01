@@ -101,7 +101,8 @@ const ogrenciSinavi = async (n) => {
     if (c.kod === 200 || c.kod === 409) kaydedilen++; // 409: önceki deneme zaten yazdı
     else return { n, tok, hata: 'cevap ' + c.kod + ' ' + (c.v.hata || '') };
     if (i % 4 === 0) await israrla('/api/ogrenci-nabiz', { token: tok }, TB);
-    if (i === 3) await israrla('/api/kiosk-log-kaydet', { token: tok, olayTuru: 'BILGI_TEST', aciklama: `delil ${n}` }, TB);
+    // Aynı öğrenciden aynı anda 4 delil kaydı (farklı kopyalara düşer): zincir dallanmamalı
+    if (i === 3) await Promise.all(['a', 'b', 'c', 'd'].map((e) => israrla('/api/kiosk-log-kaydet', { token: tok, olayTuru: 'BILGI_TEST', aciklama: `delil ${n} ${e}` }, TB)));
   }
   const bit = await israrla('/api/ogrenci-sinav-bitir', { token: tok, ogrNo: n, bitisDurumu: 'Tamamlandı', ihlalSayisi: 0 }, TB);
   return { n, tok, kaydedilen, soru: (bas.v.sorular || []).length, bitKod: bit.kod, fis: bit.v.teslimKodu || '', hataMetni: bit.v.hata || '' };
@@ -119,6 +120,7 @@ const sinavTuru = async (baslik, arizaOrani) => {
   return { sonuc, istekSayisi, ortBayt, yeniYanitlar: yanitlar.slice(istek0) };
 };
 
+const sunucuDurumSinavId = (await istek('/api/online-sinav-durum')).v.sinavId;
 // 2a) Arızasız: verimlilik ölçümü
 const t1 = await sinavTuru('Arızasız sınav (verimlilik)', 0);
 const basarili1 = t1.sonuc.filter((s) => s.bitKod === 200 && s.fis);
@@ -133,8 +135,22 @@ kontrol('Öğrenciye verilen her fiş öğretmen listesindeki fişle aynı', fis
 const cevapEksik = t1.sonuc.filter((s) => !sunucuFis.get(s.n) || sunucuFis.get(s.n).cevaplanan !== s.soru);
 kontrol('Her öğrencinin tüm cevapları sunucuda', cevapEksik.length === 0, JSON.stringify(cevapEksik.slice(0, 3).map((s) => [s.n, sunucuFis.get(s.n) && sunucuFis.get(s.n).cevaplanan])));
 const loglar1 = await istek('/api/kiosk-log-indir?sinavId=TUMU', undefined, HB);
-const delilNo = new Set((loglar1.v.loglar || []).filter((l) => /^delil /.test(String(l.aciklama || ''))).map((l) => String(l.aciklama).slice(6)));
-kontrol(`Farklı kopyalardan gelen ${OGRENCI} delil kaydının hiçbiri kaybolmadı`, delilNo.size === OGRENCI, `${delilNo.size}/${OGRENCI}`);
+const delilAdet = (loglar1.v.loglar || []).filter((l) => /^delil \d+ [a-d]$/.test(String(l.aciklama || ''))).length;
+kontrol(`Farklı kopyalardan aynı anda gelen ${OGRENCI * 4} delil kaydının hiçbiri kaybolmadı`, delilAdet === OGRENCI * 4, `${delilAdet}/${OGRENCI * 4}`);
+// Her öğrencinin zinciri tek çizgi: ilk halka GENESIS, her kayıt bir öncekine bağlı, aynı halkaya iki kayıt yok
+const zincirBozuklari = (loglar, sinavId) => {
+  const gruplar = new Map();
+  for (const l of loglar) if (l.sinavId === sinavId) { if (!gruplar.has(l.ogrNo)) gruplar.set(l.ogrNo, []); gruplar.get(l.ogrNo).push(l); }
+  const bozuk = [];
+  gruplar.forEach((liste, no) => {
+    if (liste[0].oncekiHash !== 'GENESIS-00000000') bozuk.push(`${no}: ilk halka GENESIS değil`);
+    for (let i = 1; i < liste.length; i++) if (liste[i].oncekiHash !== liste[i - 1].olayHash) { bozuk.push(`${no}: ${i}. halka kopuk`); break; }
+  });
+  return { ogrenci: gruplar.size, bozuk };
+};
+const z1 = zincirBozuklari(loglar1.v.loglar || [], sunucuDurumSinavId);
+kontrol(`Her öğrencinin delil zinciri dallanmadan tek çizgi (${z1.ogrenci} öğrenci)`, z1.ogrenci === OGRENCI && z1.bozuk.length === 0, z1.bozuk.slice(0, 3).join(' | '));
+kontrol('Normal teslimin sebebi "ogrenci"', (liste1.v.oturumlar || []).every((o) => o.teslimSebebi === 'ogrenci'), JSON.stringify((liste1.v.oturumlar || []).map((o) => o.teslimSebebi).slice(0, 3)));
 
 // 2b) Veritabanı ara ara hata verir (%25): yeni sınav sürümü açılır ki herkes yeniden girebilsin
 const yeni = await istek('/api/online-sinav-tanimla', { sinavId: 'YUK-ARIZA', baslik: 'Yük Arıza', sureDk: 30, aktif: true, maksIhlal: 0 }, HB);
@@ -152,6 +168,30 @@ const bitiremeyen = t2.sonuc.filter((s) => !(s.bitKod === 200 && s.fis));
 kontrol('Hatalara rağmen tekrar deneyen her öğrenci sonunda teslim eder', bitiremeyen.length === 0, JSON.stringify(bitiremeyen.slice(0, 3)));
 const cevapEksik2 = t2.sonuc.filter((s) => s.kaydedilen && (!sunucu2.get(s.n) || sunucu2.get(s.n).cevaplanan !== s.kaydedilen));
 kontrol('Kaydedildi denen her cevap sunucuda', cevapEksik2.length === 0, JSON.stringify(cevapEksik2.slice(0, 3).map((s) => [s.n, s.kaydedilen, sunucu2.get(s.n) && sunucu2.get(s.n).cevaplanan])));
+
+const loglar2 = await istek('/api/kiosk-log-indir?sinavId=YUK-ARIZA', undefined, HB);
+const z2 = zincirBozuklari(loglar2.v.loglar || [], 'YUK-ARIZA');
+kontrol(`Veritabanı hata verirken de delil zincirleri tek çizgi (${z2.ogrenci} öğrenci)`, z2.ogrenci > 0 && z2.bozuk.length === 0, z2.bozuk.slice(0, 3).join(' | '));
+
+// 3) v55'te açılmış eski delil tablosu (zincir sütunları yok): ilk kayıtta sütunlar eklenir, eski kayıtlar okunmaya devam eder
+console.log('\n— v55 delil tablosundan geçiş');
+const dbEski = new DatabaseSync(':memory:');
+dbEski.exec(fs.readFileSync(path.join(REPO, 'd1-sema.sql'), 'utf8').replace(/CREATE TABLE IF NOT EXISTS kiosk_delil_loglari[\s\S]*?ON kiosk_delil_loglari \(zincir, id\);/, ''));
+dbEski.exec("CREATE TABLE kiosk_delil_loglari (id INTEGER PRIMARY KEY AUTOINCREMENT, sinav_id TEXT, zaman_ms INTEGER NOT NULL, kayit_json TEXT NOT NULL)");
+dbEski.prepare('INSERT INTO kiosk_delil_loglari (sinav_id, zaman_ms, kayit_json) VALUES (?1, ?2, ?3)').run('ESKI-SINAV', 1, JSON.stringify({ sinavId: 'ESKI-SINAV', ogrNo: '1', aciklama: 'v55 kaydı', oncekiHash: 'GENESIS-00000000', olayHash: 'ESKI1' }));
+const D1eski = { prepare(sql) { const yap = (args) => ({ bind: (...a) => yap(a), run: async () => { const r = dbEski.prepare(sql).run(...args); return { success: true, meta: { changes: Number(r.changes) } }; }, first: async () => dbEski.prepare(sql).get(...args) || null, all: async () => ({ results: dbEski.prepare(sql).all(...args) }) }); return yap([]); }, async batch(k) { const s2 = []; for (const x of k) s2.push(await x.run()); return s2; } };
+const envEski = { SINAV_DB: D1eski };
+const wEski = (await import(url + '?kopya=ESKI')).default;
+const istekEski = async (yol, govde, baslik = {}) => { const r = await wEski.fetch(new Request('https://sinav.test' + yol, { method: govde === undefined ? 'GET' : 'POST', headers: Object.assign({ 'content-type': 'application/json' }, baslik), body: govde === undefined ? undefined : JSON.stringify(govde) }), envEski); let v = {}; try { v = await r.json(); } catch (_) {} return { kod: r.status, v }; };
+const hocaEski = await istekEski('/api/hoca-giris', { kullaniciAdi: 'hoca', sifre: 'Demo!Hoca2026' });
+const HE = { authorization: `Bearer ${hocaEski.v.token}` };
+const eskiYaz = await Promise.all([1, 2, 3].map((i) => istekEski('/api/kiosk-log-kaydet', { sinavId: 'ESKI-SINAV', ogrNo: '1', olayTuru: 'BILGI_TEST', aciklama: `yeni ${i}` }, HE)));
+const eskiOku = await istekEski('/api/kiosk-log-indir?sinavId=ESKI-SINAV', undefined, HE);
+const eskiSutunlar = dbEski.prepare('PRAGMA table_info(kiosk_delil_loglari)').all().map((x) => x.name);
+kontrol('Eski tabloya zincir sütunları eklendi, yeni kayıtlar yazıldı', eskiYaz.every((x) => x.kod === 201) && eskiSutunlar.includes('zincir') && eskiSutunlar.includes('onceki_hash'), JSON.stringify([eskiYaz.map((x) => x.kod), eskiSutunlar]));
+const eskiLoglar = eskiOku.v.loglar || [];
+const yeniler = eskiLoglar.filter((l) => /^yeni /.test(l.aciklama || ''));
+kontrol('v55 kaydı kaybolmadı, yeni kayıtlar kendi zincirinde tek çizgi', eskiLoglar.some((l) => l.aciklama === 'v55 kaydı') && yeniler.length === 3 && yeniler[0].oncekiHash === 'GENESIS-00000000' && yeniler[1].oncekiHash === yeniler[0].olayHash && yeniler[2].oncekiHash === yeniler[1].olayHash, JSON.stringify(eskiLoglar.map((l) => [l.aciklama, String(l.oncekiHash).slice(0, 6), String(l.olayHash).slice(0, 6)])));
 
 console.log(`\nSONUÇ: ${gecen} geçti, ${hata} hata`);
 process.exit(hata ? 1 : 0);

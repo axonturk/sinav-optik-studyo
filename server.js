@@ -1528,6 +1528,17 @@ function istekIsleyici(req, res) {
           const token = crypto.randomBytes(24).toString('hex');
           sunucuDurumu.ogrenciGirisTokenlari.set(token, { ogrNo: r.girisOgrNo, bitisMs: Date.now() + 4 * 60 * 60 * 1000 });
           r.veri.girisToken = token;
+          // Giriş anında: aktif sınav zaten teslim edildiyse ekran "Sınava Başla" göstermesin (worker.js ile aynı)
+          const a = sunucuDurumu.aktifSinav;
+          if (a && a.sinavId) {
+            const surum = a.sinavSurumId || 'SURUM-BASLANGIC-1';
+            const ot = Array.from(sunucuDurumu.aktifTokenlar.values()).find((o) => o && o.ogrNo === r.girisOgrNo && o.sinavId === a.sinavId &&
+              (o.sinavSurumId || 'SURUM-BASLANGIC-1') === surum && (o.bitti || Date.now() >= Number(o.bitisMs || Infinity)));
+            if (ot) {
+              const s = ot.sonuc || {};
+              r.veri.tamamlananSinavlar = [{ sinavId: a.sinavId, teslimKodu: s.teslimKodu || ot.teslimKodu || '', puan: s.puan !== undefined ? s.puan : ot.puan, teslimMs: s.teslimMs || ot.teslimZamani || 0, sureDoldu: !ot.bitti }];
+            } else r.veri.tamamlananSinavlar = [];
+          }
         }
         return gonderJson(res, r.kod, r.veri);
       })
@@ -1808,11 +1819,13 @@ function istekIsleyici(req, res) {
           return gonderJson(res, 409, Object.assign({ hata: 'Bu sınav oturumu zaten teslim edilmiş.', zatenTeslim: true }, oturum.sonuc || {}, { bitti: true }));
         }
 
+        let ihkSon = okuSinavIhlalKaydi(token);
         if (Number(govde && govde.ihlalSayisi) > 0) {
-          const es = Cekirdek.esitleIstemciIhlalSayisi(okuSinavIhlalKaydi(token), govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+          const es = Cekirdek.esitleIstemciIhlalSayisi(ihkSon, govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
           if (es.eklenen > 0) yazSinavIhlalKaydi(token, es.kayit);
+          ihkSon = es.kayit;
         }
-        const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = teslimEtOgrenciOturumu(token, oturum, 'ogrenci');
+        const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = teslimEtOgrenciOturumu(token, oturum, Cekirdek.belirleTeslimSebebi(ihkSon, oturum, govde, Date.now()));
 
         return gonderJson(res, 200, {
           bitti: true,
@@ -1909,9 +1922,11 @@ function istekIsleyici(req, res) {
         if (!ogrenciOturum && !hocaYetkiliMi) {
           return gonderJson(res, 401, { hata: 'Kiosk delil logu kaydetmek için geçerli öğrenci veya öğretmen oturumu gereklidir (401 Unauthorized).' });
         }
-        const oncekiHash = sunucuDurumu.kioskDelilLoglari.length > 0
-          ? sunucuDurumu.kioskDelilLoglari[sunucuDurumu.kioskDelilLoglari.length - 1].olayHash
-          : 'GENESIS-00000000';
+        // Zincir her öğrencinin o sınavdaki kayıtları için ayrıdır (worker.js ile aynı)
+        const zincirNo = ogrenciOturum ? ogrenciOturum.ogrNo : govde.ogrNo;
+        const zincirSinav = ogrenciOturum ? ogrenciOturum.sinavId : govde.sinavId;
+        const oncekiKayit = sunucuDurumu.kioskDelilLoglari.filter((l) => String(l.sinavId || '') === String(zincirSinav || '') && String(l.ogrNo || '') === String(zincirNo || '')).pop();
+        const oncekiHash = oncekiKayit ? oncekiKayit.olayHash : 'GENESIS-00000000';
         const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1');
         const sunucuSimdiIso = new Date().toISOString();
         let sunucuIhlal = null;

@@ -447,6 +447,23 @@ async function yukleTumOgrenciOturumlariD1(env, sinavId) {
   ekleOturumSatirlari(r && r.results);
 }
 /* Bir öğrencinin bu sınavdaki oturumları (kaldığı yerden devam için) */
+/* Giriş anında: öğrenci aktif sınavı zaten teslim ettiyse (ya da süresi dolduysa) ekran "Sınava Başla" göstermesin */
+function tamamlananSinavOzeti(ot, sinavId) {
+  const s = ot.sonuc || {};
+  return { sinavId, teslimKodu: s.teslimKodu || ot.teslimKodu || '', puan: s.puan !== undefined ? s.puan : ot.puan, teslimMs: s.teslimMs || ot.teslimZamani || 0, sureDoldu: !ot.bitti };
+}
+async function ogrenciTamamlananSinavlariD1(env, ogrNo) {
+  await tazeleAktifSinavD1(env);
+  const a = sunucuDurumu.aktifSinav;
+  if (!a || !a.sinavId) return [];
+  const surum = a.sinavSurumId || 'SURUM-BASLANGIC-1';
+  for (const [, ot] of await bulOgrenciOturumlariNoIleD1(env, ogrNo, a.sinavId)) {
+    if (!ot || (ot.sinavSurumId || 'SURUM-BASLANGIC-1') !== surum) continue;
+    if (ot.bitti || Date.now() >= Number(ot.bitisMs || Infinity)) return [tamamlananSinavOzeti(ot, a.sinavId)];
+  }
+  return [];
+}
+
 async function bulOgrenciOturumlariNoIleD1(env, ogrNo, sinavId) {
   const no = String(ogrNo || '');
   const sid = String(sinavId || '');
@@ -466,10 +483,21 @@ async function bulOgrenciOturumlariNoIleD1(env, ogrNo, sinavId) {
 }
 
 /* ── Delil kayıtları: her kayıt kendi satırında (eskiden tek 300 KB'lık blok her olayda baştan yazılıyor, kopyalar birbirini eziyordu) ── */
+/* Delil zinciri her öğrencinin o sınavdaki kayıtları için ayrıdır (sinavId|ogrNo): aynı anda gelen kayıtlar zinciri dallandırmaz.
+   (zincir, onceki_hash) tekil: aynı halkaya ikinci kayıt bağlanamaz, yazan taraf son halkayı yeniden okuyup tekrar dener. */
+function delilZincirAnahtari(kayit) {
+  return `${String((kayit && kayit.sinavId) || '')}|${String((kayit && kayit.ogrNo) || '')}`;
+}
 async function hazirlaDelilTablosu(env) {
   if (!env || !env.SINAV_DB || hazirlaDelilTablosu.hazir) return;
-  await env.SINAV_DB.prepare('CREATE TABLE IF NOT EXISTS kiosk_delil_loglari (id INTEGER PRIMARY KEY AUTOINCREMENT, sinav_id TEXT, zaman_ms INTEGER NOT NULL, kayit_json TEXT NOT NULL)').run();
+  await env.SINAV_DB.prepare('CREATE TABLE IF NOT EXISTS kiosk_delil_loglari (id INTEGER PRIMARY KEY AUTOINCREMENT, sinav_id TEXT, zaman_ms INTEGER NOT NULL, kayit_json TEXT NOT NULL, zincir TEXT, onceki_hash TEXT)').run();
   await env.SINAV_DB.prepare('CREATE INDEX IF NOT EXISTS idx_kiosk_delil_sinav ON kiosk_delil_loglari (sinav_id, id)').run();
+  // v55 ile açılmış tabloda bu iki sütun yok: eklenir (varsa hata yutulur)
+  for (const sutun of ['zincir', 'onceki_hash']) {
+    try { await env.SINAV_DB.prepare(`ALTER TABLE kiosk_delil_loglari ADD COLUMN ${sutun} TEXT`).run(); } catch (_) {}
+  }
+  await env.SINAV_DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_kiosk_delil_halka ON kiosk_delil_loglari (zincir, onceki_hash) WHERE zincir IS NOT NULL').run();
+  await env.SINAV_DB.prepare('CREATE INDEX IF NOT EXISTS idx_kiosk_delil_zincir ON kiosk_delil_loglari (zincir, id)').run();
   hazirlaDelilTablosu.hazir = true;
 }
 async function okuEskiDelilBlogu(env) {
@@ -477,17 +505,25 @@ async function okuEskiDelilBlogu(env) {
   const v = sat && sat.deger_json ? JSON.parse(sat.deger_json) : [];
   return Array.isArray(v) ? v : [];
 }
-async function sonDelilHashD1(env) {
+async function sonDelilHashD1(env, zincir) {
   await hazirlaDelilTablosu(env);
-  const son = await env.SINAV_DB.prepare('SELECT kayit_json FROM kiosk_delil_loglari ORDER BY id DESC LIMIT 1').first();
-  if (son && son.kayit_json) return JSON.parse(son.kayit_json).olayHash || 'GENESIS-00000000';
-  const eski = await okuEskiDelilBlogu(env);
-  return eski.length ? (eski[eski.length - 1].olayHash || 'GENESIS-00000000') : 'GENESIS-00000000';
+  const son = await env.SINAV_DB.prepare('SELECT kayit_json FROM kiosk_delil_loglari WHERE zincir = ?1 ORDER BY id DESC LIMIT 1').bind(zincir).first();
+  return son && son.kayit_json ? (JSON.parse(son.kayit_json).olayHash || 'GENESIS-00000000') : 'GENESIS-00000000';
 }
-async function ekleDelilKaydiD1(env, kayit) {
+/* Kaydı öğrencinin zincirinin ucuna ekler; ucu başka bir istek kaptıysa yeni ucu okuyup yeniden bağlar */
+async function zincireDelilEkleD1(env, olustur, zincir) {
   await hazirlaDelilTablosu(env);
-  await env.SINAV_DB.prepare('INSERT INTO kiosk_delil_loglari (sinav_id, zaman_ms, kayit_json) VALUES (?1, ?2, ?3)')
-    .bind(String(kayit.sinavId || ''), Date.now(), JSON.stringify(kayit)).run();
+  for (let deneme = 0; deneme < 8; deneme++) {
+    const kayit = olustur(await sonDelilHashD1(env, zincir));
+    try {
+      await env.SINAV_DB.prepare('INSERT INTO kiosk_delil_loglari (sinav_id, zaman_ms, kayit_json, zincir, onceki_hash) VALUES (?1, ?2, ?3, ?4, ?5)')
+        .bind(String(kayit.sinavId || ''), Date.now(), JSON.stringify(kayit), zincir, kayit.oncekiHash).run();
+      return kayit;
+    } catch (err) {
+      if (!/UNIQUE|constraint/i.test(String((err && err.message) || err))) throw err;
+    }
+  }
+  throw new Error('D1_ERROR: delil zinciri şu an yoğun');
 }
 async function okuDelilKayitlariD1(env, sinavId) {
   await hazirlaDelilTablosu(env);
@@ -2380,6 +2416,7 @@ export default {
             } catch (_) {}
           }
           r.veri.girisToken = token;
+          try { r.veri.tamamlananSinavlar = await ogrenciTamamlananSinavlariD1(env, r.girisOgrNo); } catch (_) {}
         }
         return gonderJson(r.kod, r.veri);
       } catch (err) {
@@ -2690,12 +2727,13 @@ export default {
           return gonderJson(409, Object.assign({ hata: 'Bu sınav oturumu zaten teslim edilmiş.', zatenTeslim: true }, oturum.sonuc || {}, { bitti: true }));
         }
 
+        let ihkSon = await okuSinavIhlalKaydi(env, token);
         if (Number(govde && govde.ihlalSayisi) > 0) {
-          const ihkT = await okuSinavIhlalKaydi(env, token);
-          const es = Cekirdek.esitleIstemciIhlalSayisi(ihkT, govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+          const es = Cekirdek.esitleIstemciIhlalSayisi(ihkSon, govde.ihlalSayisi, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
           if (es.eklenen > 0) await yazSinavIhlalKaydi(env, token, es.kayit);
+          ihkSon = es.kayit;
         }
-        const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = await teslimEtOgrenciOturumu(env, token, oturum, 'ogrenci');
+        const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = await teslimEtOgrenciOturumu(env, token, oturum, Cekirdek.belirleTeslimSebebi(ihkSon, oturum, govde, Date.now()));
 
         return gonderJson(200, {
           bitti: true,
@@ -2816,9 +2854,6 @@ export default {
         if (!ogrenciOturum && !hocaYetkiliMi) {
           return gonderJson(401, { hata: 'Kiosk delil logu kaydetmek için geçerli öğrenci veya öğretmen oturumu gereklidir (401 Unauthorized).' });
         }
-        const oncekiHash = (env && env.SINAV_DB)
-          ? await sonDelilHashD1(env)
-          : (sunucuDurumu.kioskDelilLoglari.length > 0 ? sunucuDurumu.kioskDelilLoglari[sunucuDurumu.kioskDelilLoglari.length - 1].olayHash : 'GENESIS-00000000');
         const ip = String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '127.0.0.1');
         const sunucuSimdiIso = new Date().toISOString();
         let sunucuIhlal = null;
@@ -2829,19 +2864,23 @@ export default {
           sunucuIhlal = ihk;
           govde.ihlalSayisi = ihk.ihlalSayisi;
         }
-        const kayit = Cekirdek.olusturKioskDelilLogKaydi(
-          Object.assign({}, govde, {
-            ogrNo: ogrenciOturum ? ogrenciOturum.ogrNo : govde.ogrNo,
-            adSoyad: ogrenciOturum ? ogrenciOturum.adSoyad : govde.adSoyad,
-            sinavId: ogrenciOturum ? ogrenciOturum.sinavId : govde.sinavId,
-            zamanIso: sunucuSimdiIso,
-            zamanDamgasi: sunucuSimdiIso,
-            cihazBilgisi: `${govde.cihazBilgisi || ''} [IP: ${ip}]`.trim()
-          }),
-          oncekiHash
-        );
-        if (env && env.SINAV_DB) await ekleDelilKaydiD1(env, kayit);
-        else sunucuDurumu.kioskDelilLoglari.push(kayit);
+        const temel = Object.assign({}, govde, {
+          ogrNo: ogrenciOturum ? ogrenciOturum.ogrNo : govde.ogrNo,
+          adSoyad: ogrenciOturum ? ogrenciOturum.adSoyad : govde.adSoyad,
+          sinavId: ogrenciOturum ? ogrenciOturum.sinavId : govde.sinavId,
+          zamanIso: sunucuSimdiIso,
+          zamanDamgasi: sunucuSimdiIso,
+          cihazBilgisi: `${govde.cihazBilgisi || ''} [IP: ${ip}]`.trim()
+        });
+        const zincir = delilZincirAnahtari(temel);
+        const olustur = (onceki) => Cekirdek.olusturKioskDelilLogKaydi(Object.assign({}, temel), onceki);
+        let kayit;
+        if (env && env.SINAV_DB) kayit = await zincireDelilEkleD1(env, olustur, zincir);
+        else {
+          const onceki = sunucuDurumu.kioskDelilLoglari.filter((l) => delilZincirAnahtari(l) === zincir).pop();
+          kayit = olustur(onceki ? onceki.olayHash : 'GENESIS-00000000');
+          sunucuDurumu.kioskDelilLoglari.push(kayit);
+        }
         return gonderJson(201, { kaydedildi: true, log: kayit, ...(sunucuIhlal ? { ihlalSayisi: sunucuIhlal.ihlalSayisi, kilitli: Boolean(sunucuIhlal.kilitli), maksIhlal: Number(sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.maksIhlal) || 0 } : {}) });
       } catch (err) {
         return sunucuHataYaniti(err);
