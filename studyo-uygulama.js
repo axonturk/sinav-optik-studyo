@@ -5560,6 +5560,14 @@
       if (Array.isArray(liste)) sunucuKioskLoglari = liste;
     } catch (_) {}
   }
+  // Öğretmen panelinde ve indirilen delil raporlarında esas kaynak: sunucudaki (tüm öğrenci cihazlarından gelen) kayıtlar
+  function delilLoglariKaynak() {
+    return sunucuKioskLoglari.length ? sunucuKioskLoglari : (Array.isArray(durum.kioskDelilLoglari) ? durum.kioskDelilLoglari : []);
+  }
+  async function delilLoglariTaze() {
+    await yukleSunucuKioskLoglari();
+    return delilLoglariKaynak();
+  }
   function tumKayitlar() {
     const kayitlar = [];
     const loglar = sunucuKioskLoglari.length ? sunucuKioskLoglari : (durum.kioskDelilLoglari || []);
@@ -7032,9 +7040,13 @@
 
     listeKutu.innerHTML = ogrenciSinavlari
       .map((s) => {
-        const ders = durum.dersler.find((d) => d.id === s.dersId) || { kod: 'GENEL', ad: 'Genel Ders' };
+        const yerelDers = durum.dersler.find((d) => d.id === s.dersId);
+        const ders = yerelDers || (s.dersAdSunucu ? { kod: '', ad: s.dersAdSunucu } : { kod: 'GENEL', ad: 'Genel Ders' });
         const aktifMi = Boolean(s.aktif && (!durum.onlineSinav || durum.onlineSinav.sinavId === s.sinavId ? durum.onlineSinav.aktif : s.aktif));
-        const topSoru = (Number(s.dySayisi) || 0) + (Number(s.testSayisi) || 0) + (Number(s.klasikSayisi) || 0);
+        const formToplam = (Number(s.dySayisi) || 0) + (Number(s.testSayisi) || 0) + (Number(s.klasikSayisi) || 0);
+        // Sunucunun söylediği gerçek sayı önce gelir; dağılım yalnız gerçek sayıyla tutarlıysa yazılır
+        const topSoru = s.soruSayisiSunucu || formToplam;
+        const dagilimGoster = !s.soruSayisiSunucu || s.soruSayisiSunucu === formToplam;
         const tamamlananOturum = Array.isArray(s.oturumlar)
           ? s.oturumlar.find((ot) => String(ot.ogrNo) === ogrNo)
           : null;
@@ -7054,10 +7066,10 @@
               <input type="radio" name="kiosk-secili-sinav" value="${C.kacisHTML(s.sinavId)}" ${seciliMi ? 'checked' : ''} style="width:17px; height:17px; margin-top:3px; accent-color:var(--birincil); flex-shrink:0;" />
               <div>
                 <div style="font-weight:800; font-size:0.85rem; color:var(--metin);">
-                  ${C.kacisHTML(ders.kod)} — ${C.kacisHTML(ders.ad)} · <span style="color:var(--birincil);">${C.kacisHTML(s.baslik || s.sinavId)}</span>
+                  ${ders.kod ? `${C.kacisHTML(ders.kod)} — ` : ''}${C.kacisHTML(ders.ad)} · <span style="color:var(--birincil);">${C.kacisHTML(s.baslik || s.sinavId)}</span>
                 </div>
                 <div class="mono" style="font-size:0.74rem; color:var(--metin-ikincil); margin-top:2px;">
-                  Kod: <strong>${C.kacisHTML(s.sinavId)}</strong> · Tür: ${C.kacisHTML(s.sinavTuru || 'Vize')} · Süre: <strong>${s.sureDk || 40} dk</strong> · Soru: <strong>${topSoru}</strong> (${s.dySayisi || 0} DY, ${s.testSayisi || 0} Test${s.klasikSayisi ? `, ${s.klasikSayisi} Kl.` : ''})
+                  Kod: <strong>${C.kacisHTML(s.sinavId)}</strong> · Tür: ${C.kacisHTML(s.sinavTuru || 'Vize')} · Süre: <strong>${s.sureDk || 40} dk</strong> · Soru: <strong>${topSoru}</strong>${dagilimGoster ? ` (${s.dySayisi || 0} DY, ${s.testSayisi || 0} Test${s.klasikSayisi ? `, ${s.klasikSayisi} Kl.` : ''})` : ''}
                 </div>
               </div>
             </div>
@@ -8149,7 +8161,9 @@
   }
 
   function guncelleDelilLogPaneliUI() {
-    const tumLoglar = Array.isArray(durum.kioskDelilLoglari) ? durum.kioskDelilLoglari : [];
+    // Öğrencilerin kendi cihazlarında oluşan kayıtlar sunucudadır: öğretmen panelinde sunucu kayıtları esas alınır
+    // (eskiden yalnız bu tarayıcının yerel kaydı sayılıyordu; ihlali olan öğrenci varken "0 Log (0 İhlal)" görünüyordu)
+    const tumLoglar = delilLoglariKaynak();
     const rozetSayi = document.getElementById('rozet-delil-log-sayisi');
     const secFiltre = document.getElementById('sec-log-sinav-filtre');
     const kutuCanli = document.getElementById('kutu-canli-delil-loglari');
@@ -8208,6 +8222,7 @@
 
   /* Öğretmen: öğrencilerin kendi cihazlarından girdiği online sınavın oturumları sunucudan gelir (canlı) */
   let __onlineSonucKopyaCiftleri = [];
+  let __sonDelilLogCekmeMs = 0;
   async function cekOnlineSonuclariSunucudan() {
     if (!(location.protocol === 'http:' || location.protocol === 'https:')) return false;
     const token = sessionStorage.getItem('hoca_token') || '';
@@ -8239,6 +8254,11 @@
     });
     __onlineSonucKopyaCiftleri = Array.isArray(v.kopyaCiftleri) ? v.kopyaCiftleri : [];
     guncelleOnlineOturumTablosu();
+    // Delil kayıtları en çok 30 sn'de bir çekilir (ekran 10 sn'de bir yenilenir; kayıt listesi büyük olabilir)
+    if (Date.now() - __sonDelilLogCekmeMs > 30000) {
+      __sonDelilLogCekmeMs = Date.now();
+      yukleSunucuKioskLoglari().then(() => guncelleDelilLogPaneliUI()).catch(() => {});
+    }
     const ozet = document.getElementById('online-canli-ozet');
     if (ozet) {
       const say = (k) => v.oturumlar.filter((o) => o.durum === k).length;
@@ -8317,8 +8337,12 @@
                   <div><strong>${s.sureDk || 40} dk</strong></div>
                 </td>
                 <td class="mono" style="font-size:0.74rem;">
-                  <strong>${topSoru} Soru</strong>
-                  <div>${s.dySayisi || 0} DY · ${s.testSayisi || 0} Test${s.klasikSayisi ? ` · ${s.klasikSayisi} Kl.` : ''}</div>
+                  ${s.gercekSoru && s.gercekSoru.eksik
+                    ? `<strong>${s.gercekSoru.toplam} Soru</strong>
+                  <div>${s.gercekSoru.dy} DY · ${s.gercekSoru.test} Test${s.gercekSoru.klasik ? ` · ${s.gercekSoru.klasik} Kl.` : ''}</div>
+                  <div style="color:var(--uyari); font-weight:700;" title="Bankada yeterli soru yok">⚠️ ${topSoru} istendi</div>`
+                    : `<strong>${topSoru} Soru</strong>
+                  <div>${s.dySayisi || 0} DY · ${s.testSayisi || 0} Test${s.klasikSayisi ? ` · ${s.klasikSayisi} Kl.` : ''}</div>`}
                 </td>
                 <td>
                   <span class="rozet ${aktifMi ? 'rozet-yesil' : 'rozet-sari'}">${aktifMi ? '🟢 Aktif' : '⏳ Planlandı'}</span>
@@ -8912,6 +8936,20 @@
         const klasikler = havuzSorulari.filter((s) => s.tur === 'klasik').slice(0, klasikAdet);
         seciliSorular.push(...klasikler);
       }
+      // Bankada istenen kadar soru yoksa sınav eksik soruyla yayınlanır: öğretmen bunu açıkça görür
+      const gercek = { dy: seciliSorular.filter((q) => q.tur === 'dy').length, test: seciliSorular.filter((q) => q.tur === 'test').length, klasik: seciliSorular.filter((q) => q.tur === 'klasik').length };
+      const eksikler = [['D/Y', dyAdet, gercek.dy], ['Test', testAdet, gercek.test], ['Klasik', klasikAdet, gercek.klasik]].filter(([, ist, bul]) => bul < ist);
+      (durum.onlineSinavListesi || []).concat(durum.onlineSinav ? [durum.onlineSinav] : []).forEach((x) => {
+        if (x && x.sinavId === sinavTanimi.sinavId) x.gercekSoru = { toplam: seciliSorular.length, dy: gercek.dy, test: gercek.test, klasik: gercek.klasik, eksik: eksikler.length > 0 };
+      });
+      if (typeof guncelleOnlineSinavSekmesiUI === 'function') { try { guncelleOnlineSinavSekmesiUI(); } catch (_) {} }
+      if (eksikler.length > 0) {
+        const bilgi = document.getElementById('etiket-online-tanim-bilgi');
+        if (bilgi) {
+          bilgi.textContent = `⚠️ Bankada yeterli soru yok: ${eksikler.map(([ad, ist, bul]) => `${ist} ${ad} istendi, ${bul} bulundu`).join('; ')}. Sınav ${seciliSorular.length} soruyla hazırlandı. Daha fazla soru için Soru Bankası'na ekleyip sınavı yeniden kaydedin.`;
+          bilgi.style.color = 'var(--uyari)';
+        }
+      }
       const hocaToken = sessionStorage.getItem('hoca_token') || sessionStorage.getItem('omr_hoca_token') || '';
       const basliklar = { 'Content-Type': 'application/json' };
       if (hocaToken) basliklar.Authorization = `Bearer ${hocaToken}`;
@@ -8921,6 +8959,8 @@
         body: JSON.stringify({
           sinav: {
             ...sinavTanimi,
+            // Öğrenci cihazında bu ders yoktur: kartta "Genel Ders" yerine dersin adı görünsün
+            dersAd: (() => { const d = (durum.dersler || []).find((x) => x && x.id === hedefDersId); return d ? [d.kod, d.ad].filter(Boolean).join(' — ') : (sinavTanimi.dersAd || ''); })(),
             havuzSorulari,
             sorular: seciliSorular
           },
@@ -10063,13 +10103,16 @@
             erisimKoduGerekli: Boolean(v.erisimKoduGerekli),
             degisenSalonKodu: Boolean(v.degisenSalonKodu),
             tamEkranZorunlu: v.tamEkranZorunlu !== undefined ? v.tamEkranZorunlu !== false : durum.onlineSinav.tamEkranZorunlu,
-            sebZorunlu: Boolean(v.sebZorunlu)
+            sebZorunlu: Boolean(v.sebZorunlu),
+            // Öğrencinin cihazında formun hazır değerleri (10 D/Y + 10 Test) kalmasın: sunucunun gerçek soru sayısı ve ders adı
+            ...(Number.isFinite(Number(v.soruSayisi)) && Number(v.soruSayisi) > 0 ? { soruSayisiSunucu: Number(v.soruSayisi) } : {}),
+            ...(v.dersAd ? { dersAdSunucu: String(v.dersAd) } : {})
           });
           if (!durum.onlineSinavListesi.some((s) => s && s.sinavId === v.sinavId)) {
             durum.onlineSinavListesi.unshift(Object.assign({}, durum.onlineSinav));
           } else {
             durum.onlineSinavListesi.forEach((s) => {
-              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, sureDk: Number(v.sureDk) || s.sureDk, ...(v.tamEkranZorunlu !== undefined ? { tamEkranZorunlu: v.tamEkranZorunlu !== false } : {}), ...(v.maksIhlal !== undefined ? { maksIhlal: Number(v.maksIhlal) || 0 } : {}) });
+              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, sureDk: Number(v.sureDk) || s.sureDk, ...(Number(v.soruSayisi) > 0 ? { soruSayisiSunucu: Number(v.soruSayisi) } : {}), ...(v.dersAd ? { dersAdSunucu: String(v.dersAd) } : {}), ...(v.tamEkranZorunlu !== undefined ? { tamEkranZorunlu: v.tamEkranZorunlu !== false } : {}), ...(v.maksIhlal !== undefined ? { maksIhlal: Number(v.maksIhlal) || 0 } : {}) });
             });
           }
           guncelleKioskOgrenciSinavListesiUI();
@@ -14938,13 +14981,14 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     const btnDelilTxt = document.getElementById('btn-delil-log-txt-indir');
     if (btnDelilTxt) {
-      btnDelilTxt.addEventListener('click', () => {
+      btnDelilTxt.addEventListener('click', async () => {
+        const loglar = await delilLoglariTaze();
         const seciliSinavId = (secLogSinavFiltreEl && secLogSinavFiltreEl.value) || 'TUMU';
         const hedefSinav = seciliSinavId === 'TUMU'
           ? durum.onlineSinav
           : (durum.onlineSinavListesi.find((s) => s.sinavId === seciliSinavId) || { sinavId: seciliSinavId, baslik: seciliSinavId });
         const yapi = okuAktifSinavYapisi();
-        const raporTxt = C.uretResmiDelilLogRaporuTXT(durum.kioskDelilLoglari, {
+        const raporTxt = C.uretResmiDelilLogRaporuTXT(loglar, {
           sinavId: seciliSinavId,
           sinavBaslik: hedefSinav ? hedefSinav.baslik : 'Online Sınav',
           dersAd: yapi && yapi.ders ? `${yapi.ders.kod} - ${yapi.ders.ad}` : '',
@@ -14958,9 +15002,10 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     const btnDelilCsv = document.getElementById('btn-delil-log-csv-indir');
     if (btnDelilCsv) {
-      btnDelilCsv.addEventListener('click', () => {
+      btnDelilCsv.addEventListener('click', async () => {
+        const loglar = await delilLoglariTaze();
         const seciliSinavId = (secLogSinavFiltreEl && secLogSinavFiltreEl.value) || 'TUMU';
-        const csvIcerik = C.uretDelilLogCSV(durum.kioskDelilLoglari, seciliSinavId);
+        const csvIcerik = C.uretDelilLogCSV(loglar, seciliSinavId);
         const dosyaKod = seciliSinavId === 'TUMU' ? (durum.onlineSinav.sinavId || 'TUM-SINAVLAR') : seciliSinavId;
         indirDelilDosyasi(`${dosyaKod}_Delil_Log_Tablosu.csv`, csvIcerik, 'text/csv;charset=utf-8');
       });
@@ -14968,9 +15013,10 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     const btnDelilJson = document.getElementById('btn-delil-log-json-indir');
     if (btnDelilJson) {
-      btnDelilJson.addEventListener('click', () => {
+      btnDelilJson.addEventListener('click', async () => {
+        const loglar = await delilLoglariTaze();
         const seciliSinavId = (secLogSinavFiltreEl && secLogSinavFiltreEl.value) || 'TUMU';
-        const kayitlar = (durum.kioskDelilLoglari || []).filter((l) => seciliSinavId === 'TUMU' || l.sinavId === seciliSinavId);
+        const kayitlar = loglar.filter((l) => seciliSinavId === 'TUMU' || l.sinavId === seciliSinavId);
         const paket = {
           belgeTuru: 'RESMI_ONLINE_SINAV_DELIL_LOG_PAKETI',
           olusturulmaZamani: new Date().toISOString(),
@@ -14988,6 +15034,10 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     if (btnDelilTemizle) {
       btnDelilTemizle.addEventListener('click', () => {
         const seciliSinavId = (secLogSinavFiltreEl && secLogSinavFiltreEl.value) || 'TUMU';
+        const onayMetni = sunucuKioskLoglari.length
+          ? 'Bu bilgisayardaki log kopyası silinecek. Sunucudaki delil kayıtları değiştirilemez ve silinmez; listede görünmeye devam eder. Devam edilsin mi?'
+          : 'Bu bilgisayardaki sınav logları silinecek ve geri alınamaz. Devam edilsin mi?';
+        if (!window.confirm(onayMetni)) return;
         if (seciliSinavId === 'TUMU') {
           durum.kioskDelilLoglari = [];
         } else {
@@ -15000,13 +15050,14 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
 
     const tabloOnlineOturumlarEl = document.getElementById('tablo-online-oturumlar');
     if (tabloOnlineOturumlarEl) {
-      tabloOnlineOturumlarEl.addEventListener('click', (e) => {
+      tabloOnlineOturumlarEl.addEventListener('click', async (e) => {
         const btnOgrDelil = e.target.closest('[data-indir-ogr-delil]');
         if (!btnOgrDelil) return;
+        const loglar = await delilLoglariTaze();
         const ogrNo = btnOgrDelil.getAttribute('data-indir-ogr-delil');
         const sinavId = btnOgrDelil.getAttribute('data-indir-sinav-id') || 'TUMU';
         const yapi = okuAktifSinavYapisi();
-        const raporTxt = C.uretResmiDelilLogRaporuTXT(durum.kioskDelilLoglari, {
+        const raporTxt = C.uretResmiDelilLogRaporuTXT(loglar, {
           sinavId,
           ogrNo,
           sinavBaslik: durum.onlineSinav.baslik || 'Online Sınav',
