@@ -378,6 +378,131 @@ async function kaydetSistemAnahtariD1(env, anahtar, deger) {
   } catch (_) {}
 }
 
+const OTO_TESLIM_PAYI_MS = 60000;
+
+/* Öğrencinin oturumunu puanlayıp teslim eder. sebep: 'ogrenci' (kendisi bitirdi) | 'sure-doldu' (sunucu, süre bitince) */
+async function teslimEtOgrenciOturumu(env, token, oturum, sebep = 'ogrenci') {
+        await birlestirOturumCevaplariD1(env, token, oturum);
+        oturum.bitti = true;
+        oturum.teslimZamani = new Date().toISOString();
+
+        const sinavSorulari = Array.isArray(oturum.sorular) && oturum.sorular.length > 0
+          ? oturum.sorular
+          : (Array.isArray(sunucuDurumu.aktifSinav.sorular) ? sunucuDurumu.aktifSinav.sorular : []);
+        let dogruSayisi = 0;
+        let dyDogru = 0;
+        let dyYanlis = 0;
+        let dyBos = 0;
+        let testDogru = 0;
+        let testYanlis = 0;
+        let testBos = 0;
+        const dyDetay = [];
+        const testDetay = [];
+        const klasikDetay = [];
+        const siraliCevaplar = [];
+        sinavSorulari.forEach((s, idx) => {
+          const sId = String(s.id || `S-${idx + 1}`);
+          const verilen = oturum.cevaplar[sId];
+          const verilenStr = verilen !== undefined && verilen !== null ? String(verilen).trim() : '';
+          siraliCevaplar.push(verilenStr);
+          if (s.tur === 'dy') {
+            const beklenen = String(s.dogruDY || 'D').toUpperCase();
+            let sonuc = 'BOS';
+            if (!verilenStr) {
+              dyBos++;
+            } else if (verilenStr.toUpperCase() === beklenen) {
+              sonuc = 'DOGRU';
+              dyDogru++;
+              dogruSayisi++;
+            } else {
+              sonuc = 'YANLIS';
+              dyYanlis++;
+            }
+            dyDetay.push({
+              soruNo: dyDetay.length + 1,
+              soruId: sId,
+              verilen: verilenStr,
+              dogruCevap: beklenen,
+              sonuc,
+              ocKodu: s.ocKodu || 'ÖÇ-1'
+            });
+          } else if (s.tur === 'test') {
+            const beklenen = String(s.dogruHarf || 'A').toUpperCase();
+            let sonuc = 'BOS';
+            if (!verilenStr) {
+              testBos++;
+            } else if (verilenStr.toUpperCase() === beklenen) {
+              sonuc = 'DOGRU';
+              testDogru++;
+              dogruSayisi++;
+            } else {
+              sonuc = 'YANLIS';
+              testYanlis++;
+            }
+            testDetay.push({
+              soruNo: testDetay.length + 1,
+              soruId: sId,
+              verilen: verilenStr,
+              dogruCevap: beklenen,
+              sonuc,
+              ocKodu: s.ocKodu || 'ÖÇ-1'
+            });
+          } else if (s.tur === 'klasik') {
+            // Sıfır Güven: Klasik sorulara sunucuda ASLA otomatik puan verilmez (0 puan, öğretmen değerlendirmesi bekler)
+            klasikDetay.push({
+              soruNo: klasikDetay.length + 1,
+              soruId: sId,
+              verilen: verilenStr,
+              verilenPuan: 0,
+              puan: 0,
+              durum: 'MANUEL_BEKLIYOR',
+              ocKodu: s.ocKodu || 'ÖÇ-1'
+            });
+          }
+        });
+        const toplamSoru = Math.max(1, sinavSorulari.length);
+        const puan = Math.round((dogruSayisi / toplamSoru) * 100);
+        const teslimHash = Cekirdek.uretDelilLogHash(`${oturum.sinavId}|${oturum.ogrNo}|${puan}|${siraliCevaplar.join(',')}`, 'TESLIM-FIS').slice(0, 12);
+        const teslimKodu = `#TESLIM-${teslimHash}`;
+        oturum.puan = puan;
+        oturum.dogruSayisi = dogruSayisi;
+        oturum.teslimKodu = teslimKodu;
+
+        // Öğretmen için ortak sıra + asıl şık harfi: her öğrencinin karışık sırası/şıkları ortak sınav sırasına çevrilir
+        // (kopya ve soru analizi aynı soruyu aynı harfle karşılaştırsın)
+        const kanonSira = new Map((sunucuDurumu.aktifSinav.sorular || []).map((q, i) => [String(q.id || `S-${i + 1}`), i]));
+        const soruById = new Map(sinavSorulari.map((q, i) => [String(q.id || `S-${i + 1}`), q]));
+        const kanonla = (liste) => liste.slice()
+          .sort((a, b) => (kanonSira.has(a.soruId) ? kanonSira.get(a.soruId) : 1e6) - (kanonSira.has(b.soruId) ? kanonSira.get(b.soruId) : 1e6))
+          .map((x, i) => {
+            const q = soruById.get(x.soruId);
+            const harita = q && q.secenekHaritasi;
+            const orj = (v) => (harita && v && harita[v]) ? harita[v] : v;
+            return Object.assign({}, x, { soruNo: i + 1, verilen: orj(x.verilen), dogruCevap: orj(x.dogruCevap) });
+          });
+        oturum.sonuc = { otomatikTeslim: sebep !== 'ogrenci', teslimSebebi: sebep, puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs: Date.now() };
+        const manuelDegerlendirmeBekliyor = klasikDetay.length > 0;
+        await kaydetOgrenciOturumuD1(env, token, oturum);
+        if (env && env.SINAV_DB) {
+          try {
+            const tokenHash = Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM');
+            const durumJson = JSON.stringify({
+              adSoyad: oturum.adSoyad,
+              puan,
+              dogruSayisi,
+              teslimKodu,
+              cevaplar: oturum.cevaplar || {},
+              bitti: true
+            });
+            await env.SINAV_DB.prepare(
+              'UPDATE ogrenci_oturumlari SET bitti = 1, durum_json = ?1, guncelleme_ms = ?2 WHERE token_hash = ?3'
+            ).bind(durumJson, Date.now(), tokenHash).run();
+          } catch (_) {}
+        }
+
+  return { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor };
+}
+
 const YASAKLI_ISTEMCI_ALANLARI = [
   'kagit',
   'sorular',
@@ -2139,6 +2264,11 @@ export default {
             await birlestirOturumCevaplariD1(env, mevcutToken, mevcutOt);
             mevcutOt.yenidenBaglanma = (Number(mevcutOt.yenidenBaglanma) || 0) + 1;
             await kaydetOgrenciOturumuD1(env, mevcutToken, mevcutOt);
+            if (hesapDogrulandi) {
+              const ihkD = await okuSinavIhlalKaydi(env, mevcutToken);
+              const kp = Cekirdek.isleSinavKopmasi(ihkD, Date.now(), Number(sunucuDurumu.aktifSinav.maksIhlal) || 0);
+              await yazSinavIhlalKaydi(env, mevcutToken, kp.kayit);
+            }
             return gonderJson(200, {
               token: mevcutToken,
               ogrNo: mevcutOt.ogrNo,
@@ -2319,123 +2449,7 @@ export default {
           return gonderJson(409, { hata: 'Bu sınav oturumu zaten teslim edilmiş.' });
         }
 
-        await birlestirOturumCevaplariD1(env, token, oturum);
-        oturum.bitti = true;
-        oturum.teslimZamani = new Date().toISOString();
-
-        const sinavSorulari = Array.isArray(oturum.sorular) && oturum.sorular.length > 0
-          ? oturum.sorular
-          : (Array.isArray(sunucuDurumu.aktifSinav.sorular) ? sunucuDurumu.aktifSinav.sorular : []);
-        let dogruSayisi = 0;
-        let dyDogru = 0;
-        let dyYanlis = 0;
-        let dyBos = 0;
-        let testDogru = 0;
-        let testYanlis = 0;
-        let testBos = 0;
-        const dyDetay = [];
-        const testDetay = [];
-        const klasikDetay = [];
-        const siraliCevaplar = [];
-        sinavSorulari.forEach((s, idx) => {
-          const sId = String(s.id || `S-${idx + 1}`);
-          const verilen = oturum.cevaplar[sId];
-          const verilenStr = verilen !== undefined && verilen !== null ? String(verilen).trim() : '';
-          siraliCevaplar.push(verilenStr);
-          if (s.tur === 'dy') {
-            const beklenen = String(s.dogruDY || 'D').toUpperCase();
-            let sonuc = 'BOS';
-            if (!verilenStr) {
-              dyBos++;
-            } else if (verilenStr.toUpperCase() === beklenen) {
-              sonuc = 'DOGRU';
-              dyDogru++;
-              dogruSayisi++;
-            } else {
-              sonuc = 'YANLIS';
-              dyYanlis++;
-            }
-            dyDetay.push({
-              soruNo: dyDetay.length + 1,
-              soruId: sId,
-              verilen: verilenStr,
-              dogruCevap: beklenen,
-              sonuc,
-              ocKodu: s.ocKodu || 'ÖÇ-1'
-            });
-          } else if (s.tur === 'test') {
-            const beklenen = String(s.dogruHarf || 'A').toUpperCase();
-            let sonuc = 'BOS';
-            if (!verilenStr) {
-              testBos++;
-            } else if (verilenStr.toUpperCase() === beklenen) {
-              sonuc = 'DOGRU';
-              testDogru++;
-              dogruSayisi++;
-            } else {
-              sonuc = 'YANLIS';
-              testYanlis++;
-            }
-            testDetay.push({
-              soruNo: testDetay.length + 1,
-              soruId: sId,
-              verilen: verilenStr,
-              dogruCevap: beklenen,
-              sonuc,
-              ocKodu: s.ocKodu || 'ÖÇ-1'
-            });
-          } else if (s.tur === 'klasik') {
-            // Sıfır Güven: Klasik sorulara sunucuda ASLA otomatik puan verilmez (0 puan, öğretmen değerlendirmesi bekler)
-            klasikDetay.push({
-              soruNo: klasikDetay.length + 1,
-              soruId: sId,
-              verilen: verilenStr,
-              verilenPuan: 0,
-              puan: 0,
-              durum: 'MANUEL_BEKLIYOR',
-              ocKodu: s.ocKodu || 'ÖÇ-1'
-            });
-          }
-        });
-        const toplamSoru = Math.max(1, sinavSorulari.length);
-        const puan = Math.round((dogruSayisi / toplamSoru) * 100);
-        const teslimHash = Cekirdek.uretDelilLogHash(`${oturum.sinavId}|${oturum.ogrNo}|${puan}|${siraliCevaplar.join(',')}`, 'TESLIM-FIS').slice(0, 12);
-        const teslimKodu = `#TESLIM-${teslimHash}`;
-        oturum.puan = puan;
-        oturum.dogruSayisi = dogruSayisi;
-        oturum.teslimKodu = teslimKodu;
-
-        // Öğretmen için ortak sıra + asıl şık harfi: her öğrencinin karışık sırası/şıkları ortak sınav sırasına çevrilir
-        // (kopya ve soru analizi aynı soruyu aynı harfle karşılaştırsın)
-        const kanonSira = new Map((sunucuDurumu.aktifSinav.sorular || []).map((q, i) => [String(q.id || `S-${i + 1}`), i]));
-        const soruById = new Map(sinavSorulari.map((q, i) => [String(q.id || `S-${i + 1}`), q]));
-        const kanonla = (liste) => liste.slice()
-          .sort((a, b) => (kanonSira.has(a.soruId) ? kanonSira.get(a.soruId) : 1e6) - (kanonSira.has(b.soruId) ? kanonSira.get(b.soruId) : 1e6))
-          .map((x, i) => {
-            const q = soruById.get(x.soruId);
-            const harita = q && q.secenekHaritasi;
-            const orj = (v) => (harita && v && harita[v]) ? harita[v] : v;
-            return Object.assign({}, x, { soruNo: i + 1, verilen: orj(x.verilen), dogruCevap: orj(x.dogruCevap) });
-          });
-        oturum.sonuc = { puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs: Date.now() };
-        const manuelDegerlendirmeBekliyor = klasikDetay.length > 0;
-        await kaydetOgrenciOturumuD1(env, token, oturum);
-        if (env && env.SINAV_DB) {
-          try {
-            const tokenHash = Cekirdek.uretDelilLogHash(token, 'OGR-OTURUM');
-            const durumJson = JSON.stringify({
-              adSoyad: oturum.adSoyad,
-              puan,
-              dogruSayisi,
-              teslimKodu,
-              cevaplar: oturum.cevaplar || {},
-              bitti: true
-            });
-            await env.SINAV_DB.prepare(
-              'UPDATE ogrenci_oturumlari SET bitti = 1, durum_json = ?1, guncelleme_ms = ?2 WHERE token_hash = ?3'
-            ).bind(durumJson, Date.now(), tokenHash).run();
-          } catch (_) {}
-        }
+        const { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor } = await teslimEtOgrenciOturumu(env, token, oturum, 'ogrenci');
 
         return gonderJson(200, {
           bitti: true,
@@ -2508,13 +2522,17 @@ export default {
       const liste = [];
       for (const [tok, ot] of sunucuDurumu.aktifTokenlar.entries()) {
         if (!ot || ot.sinavId !== s0.sinavId || (ot.sinavSurumId || 'SURUM-BASLANGIC-1') !== (s0.sinavSurumId || 'SURUM-BASLANGIC-1')) continue;
+        if (!ot.bitti && simdi > Number(ot.bitisMs) + OTO_TESLIM_PAYI_MS) {
+          try { await teslimEtOgrenciOturumu(env, tok, ot, 'sure-doldu'); } catch (_) {}
+        }
         const ihk = await okuSinavIhlalKaydi(env, tok);
         const cevaplanan = sayilar.has(Cekirdek.uretDelilLogHash(tok, 'OGR-OTURUM')) ? sayilar.get(Cekirdek.uretDelilLogHash(tok, 'OGR-OTURUM')) : Object.keys(ot.cevaplar || {}).length;
         const durumKodu = ot.bitti ? 'teslim' : (simdi > ot.bitisMs ? 'sure-doldu' : (ihk && ihk.kilitli ? 'ihlal-kilidi' : 'sinavda'));
         liste.push(Object.assign({
           ogrNo: ot.ogrNo, adSoyad: ot.adSoyad, sinavId: ot.sinavId, durum: durumKodu, cevaplanan,
           soruSayisi: Array.isArray(ot.sorular) ? ot.sorular.length : 0, ihlalSayisi: Number(ihk && ihk.ihlalSayisi) || 0,
-          yenidenBaglanma: Number(ot.yenidenBaglanma) || 0, baslamaMs: Number(ot.baslamaMs) || 0, bitisMs: ot.bitisMs
+          yenidenBaglanma: Number(ot.yenidenBaglanma) || 0, baslamaMs: Number(ot.baslamaMs) || 0, bitisMs: ot.bitisMs,
+          kopmaSayisi: Number(ihk && ihk.kopmaSayisi) || 0, kopmaToplamMs: Number(ihk && ihk.kopmaToplamMs) || 0
         }, ot.sonuc || {}));
       }
       liste.sort((a, b) => String(a.ogrNo).localeCompare(String(b.ogrNo)));
