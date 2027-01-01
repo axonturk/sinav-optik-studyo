@@ -597,7 +597,8 @@ function uretYogunSoruBankasi(hedefToplamKokKarakter, dersId = 'genel') {
         !durum503Bitir.icerik.includes('Güvenle Tamamlandı') &&
           !durum503Bitir.icerik.includes('#TESLIM-') &&
           !durum503Bitir.hocaTablo.includes('2026999503') &&
-          durum503Bitir.tekrarBtnVar
+          durum503Bitir.tekrarBtnVar,
+        `tekrarBtn=${durum503Bitir.tekrarBtnVar} tabloda=${durum503Bitir.hocaTablo.includes('2026999503')} | ${durum503Bitir.icerik.replace(/\s+/g, ' ').slice(0, 160)}`
       );
       bitirDurumKodu = null;
       await sayfa.click('#btn-kiosk-teslim-tekrar');

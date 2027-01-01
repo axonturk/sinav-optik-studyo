@@ -366,6 +366,51 @@ function httpIstek(port, yontem, yol, govde = null, basliklar = {}) {
     'UI: Yönetici (ornek.hoca@kurum.edu.tr / 05000000000) şifresini sıfırlayıp yeni şifresiyle başarıyla giriş yaptı'
   );
 
+  // 4b. Yeni tarayıcı durumu: sunucudaki hesabın e-posta/telefonu ve şifresi yereldekinden FARKLI.
+  // Eski kod önce yerel (örnek) kayda baktığı için doğru bilgiyle bile reddediyordu.
+  {
+    const gercek = (h) => { if (h && String(h.kullaniciAdi).toLowerCase() === 'hoca') { h.eposta = 'gercek.hoca@kurum.edu.tr'; h.telefon = '05321112233'; } };
+    gercek(sunucuDurumu.hocaHesap);
+    (sunucuDurumu.hocaListesi || []).forEach(gercek);
+    await sayfa.evaluate(() => document.getElementById('btn-hoca-kilitle').click());
+    await sayfa.evaluate(() => {
+      document.getElementById('hoca-kurtarma-eposta').value = 'gercek.hoca@kurum.edu.tr';
+      document.getElementById('hoca-kurtarma-telefon').value = '0532 111 22 33';
+      document.getElementById('hoca-kurtarma-yeni-sifre').value = 'Sunucu!Yeni2027';
+      document.getElementById('hoca-kurtarma-yeni-sifre-tekrar').value = 'Sunucu!Yeni2027';
+    });
+    await sayfa.click('#btn-hoca-sifre-sifirla');
+    await new Promise((r) => setTimeout(r, 400));
+    const kurtarmaBilgi = await sayfa.$eval('#hoca-giris-bilgi', (el) => el.style.display !== 'none' && el.innerText.includes('sıfırlandı'));
+    const kurtarmaHata = await sayfa.$eval('#hoca-giris-hata', (el) => (el.hidden ? '' : el.innerText));
+    kontrol(kurtarmaBilgi && !kurtarmaHata, `UI: Yerel kopyada olmayan (yalnız sunucudaki) e-posta+telefonla şifre sıfırlandı ${kurtarmaHata}`);
+    await sayfa.evaluate(() => {
+      document.getElementById('hoca-giris-kullanici').value = 'hoca';
+      document.getElementById('hoca-giris-sifre').value = 'Sunucu!Yeni2027';
+    });
+    await sayfa.click('#btn-hoca-giris-yap');
+    await new Promise((r) => setTimeout(r, 400));
+    const k2 = await sayfa.$eval('#etiket-aktif-hoca-kullanici', (el) => el.innerText.trim());
+    const a2 = await sayfa.$eval('#ana-icerik-alani', (el) => el.style.pointerEvents === 'auto');
+    const h2 = await sayfa.$eval('#hoca-giris-hata', (el) => (el.hidden ? '' : el.innerText));
+    kontrol(k2 === 'hoca' && a2 && !h2, `UI: Yalnız sunucuda geçerli yeni şifreyle giriş yapıldı (yerel kopya eski şifrede) ${h2}`);
+    await sayfa.evaluate(() => document.getElementById('btn-hoca-kilitle').click());
+    await sayfa.evaluate(() => {
+      document.getElementById('hoca-giris-kullanici').value = 'hoca';
+      document.getElementById('hoca-giris-sifre').value = 'Kurum!Yeni2026';
+    });
+    await sayfa.click('#btn-hoca-giris-yap');
+    await new Promise((r) => setTimeout(r, 400));
+    const h3 = await sayfa.$eval('#hoca-giris-hata', (el) => (el.hidden ? '' : el.innerText));
+    kontrol(Boolean(h3), 'UI: Sunucuda artık geçersiz eski şifre (yerelde kayıtlı olsa da) reddedildi');
+    await sayfa.evaluate(() => {
+      document.getElementById('hoca-giris-kullanici').value = 'hoca';
+      document.getElementById('hoca-giris-sifre').value = 'Sunucu!Yeni2027';
+    });
+    await sayfa.click('#btn-hoca-giris-yap');
+    await new Promise((r) => setTimeout(r, 400));
+  }
+
   // 5. 5 Katmanlı Tam Karantina (Sert Kiosk) ve Sınav Bazlı Delil Niteliğinde Log Kaydı Testi
   await sayfa.click('#btn-modal-hoca-kapat');
   await sayfa.click('[data-sekme="sekme-online"]');
