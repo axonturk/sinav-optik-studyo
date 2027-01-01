@@ -1,6 +1,7 @@
 /* Çalıştırma: node worker-d1-test.mjs  (Node 22.5+ yerleşik node:sqlite ile sahte D1) */
 // Worker'ı sahte D1 (node:sqlite) ile İKİ ayrı kopya (isolate) olarak çalıştırır:
 // eşzamanlı öğrenci kayıtlarının birbirini ezmediğini ve giriş anahtarının kopyalar arası geçerli olduğunu sınar.
+process.env.TZ = 'UTC'; // Cloudflare sunucusu gibi UTC saatinde çalış (Türkiye saati hatalarını yakalar)
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -181,5 +182,35 @@ const yDon = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104024',
 kontrol('D1: otomatik teslimden sonra öğrenci tekrar teslim edemez / giremez', yBitir.kod === 409 && yDon.kod === 409, `${yBitir.kod} ${yDon.kod}`);
 const otoTekrar = await istek(A, '/api/online-sonuclar', undefined, HB);
 kontrol('D1: otomatik teslim bir kez yapılır (teslim kodu değişmez)', ((otoTekrar.v.oturumlar || []).find((o) => o.ogrNo === '2023104024') || {}).teslimKodu === yOto.teslimKodu);
+// ── Sınav saat penceresi: öğretmenin yazdığı saat Türkiye saatidir; süre bitiş saatini aşamaz ──
+const trSaat = (ms) => new Date(ms + 3 * 3600000).toISOString().slice(0, 16); // formdaki datetime-local değeri (TR)
+const PSORU = [
+  { id: 'p1', tur: 'test', metin: 'Soru 1?', siklar: ['a', 'b', 'c', 'd', 'e'], dogruHarf: 'A' },
+  { id: 'p2', tur: 'dy', metin: 'Önerme 2', dogruDY: 'D' }
+];
+const POGR = [{ ogrNo: '2023104015', adSoyad: 'Zeynep Kaya' }, { ogrNo: '2023104024', adSoyad: 'Mehmet Demir' }];
+const ptanimla = (sinavId, baslangic, bitis) => istek(A, '/api/online-sinav-tanimla', { sinav: { sinavId, baslik: 'Pencere', sureDk: 20, dySayisi: 1, testSayisi: 1, klasikSayisi: 0, aktif: true, kisiyeOzel: false, sorular: PSORU, baslangic, bitis }, ogrenciler: POGR }, HB);
+const simdiP = Date.now();
+const pt1 = await ptanimla('PENCERE-ERKEN', trSaat(simdiP + 60 * 60000), trSaat(simdiP + 120 * 60000));
+await new Promise((r) => setTimeout(r, 2700));
+const gP = await istek(B, '/api/ogrenci-hesap/giris', { ogrNo: '2023104015', sifre });
+const erken = await istek(B, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gP.v.girisToken });
+kontrol('Saat: başlangıç 1 saat sonra (TR saati) → giriş reddedilir', pt1.kod === 200 && erken.kod === 403 && /henüz/.test(erken.v.hata || ''), `${pt1.kod} ${erken.kod} ${JSON.stringify(erken.v).slice(0, 120)}`);
+// Eski hata: TR saatini UTC sanınca 10:00 yazılan sınav 13:00'te açılıyordu. Başlangıç 10 dk önce (TR) → girilebilmeli
+const pt2 = await ptanimla('PENCERE-ACIK', trSaat(simdiP - 10 * 60000), trSaat(simdiP + 5 * 60000));
+await new Promise((r) => setTimeout(r, 2700));
+const acik = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gP.v.girisToken });
+const kalanDk = (Number(acik.v.bitisMs) - Date.now()) / 60000;
+kontrol('Saat: 10 dk önce başlamış sınava (TR saati) girilir', pt2.kod === 200 && acik.kod === 200, `${pt2.kod} ${acik.kod} ${JSON.stringify(acik.v).slice(0, 160)}`);
+kontrol('Saat: bitişe 5 dk kala giren 20 dk değil ~5 dk alır, öğrenciye bildirilir', acik.kod === 200 && kalanDk > 3.5 && kalanDk <= 5.01 && acik.v.sureKisaldi === true && acik.v.pencereKapanisMs === acik.v.bitisMs, `kalan ${kalanDk.toFixed(2)} dk ${acik.v.sureKisaldi}`);
+const pt3 = await ptanimla('PENCERE-GENIS', trSaat(simdiP - 10 * 60000), trSaat(simdiP + 90 * 60000));
+await new Promise((r) => setTimeout(r, 2700));
+const genis = await istek(B, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gP.v.girisToken });
+const genisDk = (Number(genis.v.bitisMs) - Date.now()) / 60000;
+kontrol('Saat: bitişe zaman varsa tam 20 dk verilir, kısaltma notu yok', pt3.kod === 200 && genis.kod === 200 && genisDk > 19.5 && genisDk <= 20.01 && !genis.v.sureKisaldi, `${genis.kod} ${genisDk.toFixed(2)} ${genis.v.sureKisaldi}`);
+const pt4 = await ptanimla('PENCERE-GECMIS', trSaat(simdiP - 90 * 60000), trSaat(simdiP - 30 * 60000));
+await new Promise((r) => setTimeout(r, 2700));
+const gec = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gY.v.girisToken });
+kontrol('Saat: bitişi 30 dk önce geçmiş sınava girilemez', pt4.kod === 200 && gec.kod === 403 && /sona ermiştir/.test(gec.v.hata || ''), `${gec.kod} ${JSON.stringify(gec.v).slice(0, 120)}`);
 console.log(hata === 0 ? '\n=== WORKER + D1: TÜM KONTROLLER GEÇTİ ===' : `\n=== WORKER + D1: ${hata} HATA ===`);
 process.exit(hata ? 1 : 0);

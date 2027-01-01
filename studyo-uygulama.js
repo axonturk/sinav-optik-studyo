@@ -7195,6 +7195,7 @@
         if (Number(veri.bitisMs) > Date.now()) {
           onl.__sunucuBitisMs = Number(veri.bitisMs);
         }
+        onl.__pencereKapanisMs = veri.sureKisaldi ? Number(veri.pencereKapanisMs) || 0 : 0;
         if (Array.isArray(veri.sorular) && veri.sorular.length > 0) {
           kisiyeOzelSorular = veri.sorular;
         }
@@ -7235,6 +7236,8 @@
       ? onl.__sunucuBitisMs
       : Date.now() + toplamSn * 1000;
     delete onl.__sunucuBitisMs;
+    const pencereKapanisMs = Number(onl.__pencereKapanisMs) || 0;
+    delete onl.__pencereKapanisMs;
 
     durum.kioskOturum = {
       ogrNo,
@@ -7249,6 +7252,7 @@
       toplamSn,
       kalanSn: Math.max(0, Math.ceil((bitisMs - Date.now()) / 1000)),
       bitisMs,
+      pencereKapanisMs,
       tamEkranZorunlu,
       tamEkranAktifOldu: false,
       baslangicGenislik: window.innerWidth || 1024,
@@ -7407,7 +7411,9 @@
         uyariEtiket.textContent = 'Son 5 Dakikanın İçindesiniz';
         uyariEtiket.style.color = 'var(--uyari)';
       } else {
-        uyariEtiket.textContent = 'Geri Sayım Aktif';
+        uyariEtiket.textContent = ot.pencereKapanisMs
+          ? `Sınav ${new Date(ot.pencereKapanisMs).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}'de kapanır · süreniz buna göre kısaldı`
+          : 'Geri Sayım Aktif';
         uyariEtiket.style.color = 'var(--metin-ikincil)';
       }
     }
@@ -8972,7 +8978,7 @@
       maksIhlal: Math.max(0, parseInt(al('online-maks-ihlal', '3'), 10) || 0),
       erisimKodu: al('online-erisim-kodu', ''),
       kisiyeOzel: seciliMi('online-kisiye-ozel', true),
-      geriDonusKilit: seciliMi('online-geri-donus-kilit', true),
+      geriDonusKilit: true, // her zaman: cevaplanan soruya dönülmez
       tamEkranZorunlu: seciliMi('online-tam-ekran-zorunlu', true),
       degisenSalonKodu: seciliMi('online-degisen-salon-kodu', false),
       sebZorunlu: seciliMi('online-seb-zorunlu', false),

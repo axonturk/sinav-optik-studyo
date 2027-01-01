@@ -256,6 +256,16 @@ const telefonEslesmeleri = new Map();
 /* Online sınav ihlal kaydı (bellek) — worker.js ile aynı sözleşme */
 const sinavIhlalKayitlari = new Map();
 const OTO_TESLIM_PAYI_MS = 60000;
+/* Öğretmenin formdaki saati ("2027-01-05T10:00") Türkiye saatidir (UTC+3, yaz saati uygulaması yok).
+   Sunucu UTC çalıştığı için saat dilimi yazılmamış değer +03:00 kabul edilir. */
+function cozSinavZamaniMs(deger) {
+  let s = String(deger || '').trim();
+  if (!s) return NaN;
+  if (/(Z|[+-]\d\d:?\d\d)$/i.test(s)) return Date.parse(s);
+  if (/^\d{4}-\d\d-\d\d$/.test(s)) s += 'T00:00';
+  if (/T\d\d:\d\d$/.test(s)) s += ':00';
+  return Date.parse(`${s}+03:00`);
+}
 /* Öğrencinin oturumunu puanlayıp teslim eder (worker.js ile aynı) */
 function teslimEtOgrenciOturumu(token, oturum, sebep = 'ogrenci') {
         oturum.bitti = true;
@@ -1353,7 +1363,7 @@ function istekIsleyici(req, res) {
           sebZorunlu: Boolean(sinav.sebZorunlu),
           tamEkranZorunlu: sinav.tamEkranZorunlu !== false,
           kisiyeOzel: sinav.kisiyeOzel !== false,
-          geriDonusKilit: sinav.geriDonusKilit !== false,
+          geriDonusKilit: true,
           havuzSorulari: Array.isArray(sinav.havuzSorulari) && sinav.havuzSorulari.length > 0
             ? sinav.havuzSorulari
             : null,
@@ -1538,13 +1548,13 @@ function istekIsleyici(req, res) {
 
         const simdiMs = Date.now();
         if (sunucuDurumu.aktifSinav.baslangic) {
-          const basMs = Date.parse(sunucuDurumu.aktifSinav.baslangic);
+          const basMs = cozSinavZamaniMs(sunucuDurumu.aktifSinav.baslangic);
           if (Number.isFinite(basMs) && simdiMs < basMs) {
             return gonderJson(res, 403, { hata: 'Online sınav başlangıç zamanı henüz gelmemiştir.' });
           }
         }
         if (sunucuDurumu.aktifSinav.bitis) {
-          const bitMs = Date.parse(sunucuDurumu.aktifSinav.bitis);
+          const bitMs = cozSinavZamaniMs(sunucuDurumu.aktifSinav.bitis);
           if (Number.isFinite(bitMs) && simdiMs > bitMs) {
             return gonderJson(res, 403, { hata: 'Online sınav bitiş süresi sona ermiştir.' });
           }
@@ -1666,7 +1676,11 @@ function istekIsleyici(req, res) {
           ? govde.kurtarmaAnahtari.trim()
           : crypto.randomBytes(16).toString('hex');
         const kurtarmaAnahtariHash = Cekirdek.uretDelilLogHash(kurtarmaAnahtari, 'OGR-KURTARMA');
-        const bitisMs = Date.now() + sunucuDurumu.aktifSinav.sureDk * 60 * 1000;
+        // Kişisel süre, öğretmenin yazdığı bitiş saatini aşamaz (10:20'de giren, 10:30 bitişte 10 dk alır)
+        const tamBitisMs = Date.now() + sunucuDurumu.aktifSinav.sureDk * 60 * 1000;
+        const pencereBitisMs = cozSinavZamaniMs(sunucuDurumu.aktifSinav.bitis);
+        const bitisMs = Number.isFinite(pencereBitisMs) ? Math.min(tamBitisMs, pencereBitisMs) : tamBitisMs;
+        const sureKisaldi = bitisMs < tamBitisMs;
 
         sunucuDurumu.aktifTokenlar.set(token, {
           ogrNo: ogr.ogrNo,
@@ -1690,6 +1704,8 @@ function istekIsleyici(req, res) {
           soruSayisi: istemciSorulari.length,
           maksIhlal: Math.max(0, Number(sunucuDurumu.aktifSinav.maksIhlal) || 0),
           tamEkranZorunlu: sunucuDurumu.aktifSinav.tamEkranZorunlu !== false,
+          sureKisaldi,
+          pencereKapanisMs: sureKisaldi ? bitisMs : 0,
           sorular: istemciSorulari
         });
       })
