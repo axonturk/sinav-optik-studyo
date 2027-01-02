@@ -212,5 +212,54 @@ const pt4 = await ptanimla('PENCERE-GECMIS', trSaat(simdiP - 90 * 60000), trSaat
 await new Promise((r) => setTimeout(r, 2700));
 const gec = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gY.v.girisToken });
 kontrol('Saat: bitişi 30 dk önce geçmiş sınava girilemez', pt4.kod === 200 && gec.kod === 403 && /sona ermiştir/.test(gec.v.hata || ''), `${gec.kod} ${JSON.stringify(gec.v).slice(0, 120)}`);
+// ── v61: Sınav kağıdı + delil paketi (mühür, Türkiye saati) ve durdur/başlat sürüm koruması — gerçek worker + D1 ──
+const DSORU = [
+  { id: 'd1', tur: 'dy', metin: 'Önerme bir', dogruDY: 'D' },
+  { id: 'd2', tur: 'test', metin: 'Soru iki?', siklar: ['doğru', 'b', 'c', 'd', 'e'], dogruHarf: 'A' },
+  { id: 'd3', tur: 'test', metin: 'Soru üç?', siklar: ['doğru', 'b', 'c', 'd', 'e'], dogruHarf: 'A' }
+];
+const dtanimla = (ek = {}, sorular = DSORU) => istek(A, '/api/online-sinav-tanimla', { sinav: Object.assign({ sinavId: 'DELIL-W', baslik: 'Delil W', sureDk: 20, dySayisi: 1, testSayisi: 2, klasikSayisi: 0, aktif: true, kisiyeOzel: true, sorular, havuzSorulari: sorular }, ek), ogrenciler: POGR }, HB);
+const dt1 = await dtanimla();
+await new Promise((r) => setTimeout(r, 2700));
+const gD1 = await istek(A, '/api/ogrenci-hesap/giris', { ogrNo: '2023104015', sifre });
+const gD2 = await istek(B, '/api/ogrenci-hesap/giris', { ogrNo: '2023104024', sifre });
+const oD1 = await istek(B, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104015', adSoyad: 'Zeynep Kaya', girisToken: gD1.v.girisToken });
+const oD2 = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gD2.v.girisToken });
+kontrol('Delil: iki öğrenci sınava girdi', dt1.kod === 200 && oD1.kod === 200 && oD2.kod === 200, JSON.stringify([dt1.kod, oD1.kod, oD2.kod, oD1.v.hata, oD2.v.hata]));
+const T1 = oD1.v.token; const T2 = oD2.v.token;
+await istek(A, '/api/ogrenci-cevap', { token: T1, soruId: oD1.v.sorular[0].id, secim: oD1.v.sorular[0].tur === 'dy' ? 'D' : 'B' }, { authorization: `Bearer ${T1}` });
+for (const q of oD2.v.sorular) await istek(q.id === 'd2' ? A : B, '/api/ogrenci-cevap', { token: T2, soruId: q.id, secim: q.tur === 'dy' ? 'Y' : 'C' }, { authorization: `Bearer ${T2}` });
+const bD2 = await istek(B, '/api/ogrenci-sinav-bitir', { token: T2 }, { authorization: `Bearer ${T2}` });
+kontrol('Delil: teslimde fiş + Türkiye saatli mühür saati (sunucu UTC\'de çalışırken)', bD2.kod === 200 && /^#TESLIM-[0-9A-F]{12}$/.test(bD2.v.teslimKodu) && /\(Türkiye saati, UTC\+3\)$/.test(bD2.v.muhurZamanTR || ''), JSON.stringify([bD2.v.teslimKodu, bD2.v.muhurZamanTR, bD2.v.hata]));
+const trBeklenen = new Date(Date.now() + 3 * 3600000).toISOString().slice(11, 13);
+kontrol('Delil: mühür saati gerçekten Türkiye saati (UTC+3)', String(bD2.v.muhurZamanTR).slice(11, 13) === trBeklenen || Math.abs(Number(String(bD2.v.muhurZamanTR).slice(11, 13)) - Number(trBeklenen)) % 23 <= 1, `${bD2.v.muhurZamanTR} / ${trBeklenen}`);
+const pD = await istek(A, '/api/ogrenci-delil-paketi?ogrNo=2023104024&sinavId=DELIL-W', undefined, HB);
+const PD = pD.v.paket || {};
+kontrol('Delil: paket öğrencinin kendi sırasını ve şıklarını taşıyor', pD.kod === 200 && PD.kagit.map((q) => q.soruId).join() === oD2.v.sorular.map((q) => q.id).join() && PD.kagit.filter((q) => q.tur !== 'Doğru/Yanlış' && (oD2.v.sorular.find((t) => t.id === q.soruId).siklar || []).length).every((q) => q.siklar.map((x) => x.metin).join() === oD2.v.sorular.find((s) => s.id === q.soruId).siklar.join()), JSON.stringify(pD.v).slice(0, 200));
+kontrol('Delil: teslim mührü GEÇERLİ, fiş eşleşiyor, doğru sayısı tutarlı', /^GEÇERLİ/.test(PD.teslimMuhruDurumu) && PD.oturum.teslimKodu === bD2.v.teslimKodu && PD.kagit.filter((q) => q.sonuc === 'DOĞRU').length === bD2.v.dogruSayisi, `${PD.teslimMuhruDurumu} ${PD.oturum && PD.oturum.teslimKodu}`);
+kontrol('Delil: paket izinsiz indirilemez', (await istek(B, '/api/ogrenci-delil-paketi?ogrNo=2023104024&sinavId=DELIL-W')).kod === 401);
+const vD = await istek(B, '/api/delil-dogrula', { paket: PD, muhur: pD.v.muhur });
+const bozukD = JSON.parse(JSON.stringify(PD)); bozukD.kagit[0].verilen = 'D';
+const vB = await istek(B, '/api/delil-dogrula', { paket: bozukD, muhur: pD.v.muhur });
+kontrol('Delil: başka kopyada doğrulama geçerli; tek cevap değişince geçersiz', vD.v.gecerli === true && vB.v.gecerli === false, JSON.stringify([vD.v, vB.v]));
+// B) durdur + aynı sorularla başlat
+const dDur = await dtanimla({ aktif: false });
+const dBas = await dtanimla({ aktif: true });
+await new Promise((r) => setTimeout(r, 2700));
+kontrol('Sürüm: durdur + yeniden başlat aynı sürümü korur', dDur.v.sinavSurumId === dt1.v.sinavSurumId && dBas.v.sinavSurumId === dt1.v.sinavSurumId, `${dt1.v.sinavSurumId} ${dDur.v.sinavSurumId} ${dBas.v.sinavSurumId}`);
+const devD1 = await istek(B, '/api/ogrenci-cevap', { token: T1, soruId: oD1.v.sorular[1].id, secim: 'A' }, { authorization: `Bearer ${T1}` });
+kontrol('Sürüm: sınavdaki öğrenci yeniden başlatmadan sonra devam ediyor (403 yok)', devD1.kod === 200, JSON.stringify(devD1.v));
+const gD2b = await istek(A, '/api/ogrenci-hesap/giris', { ogrNo: '2023104024', sifre });
+const tekD2 = await istek(A, '/api/ogrenci-oturum-baslat', { ogrNo: '2023104024', adSoyad: 'Mehmet Demir', girisToken: gD2b.v.girisToken });
+kontrol('Sürüm: teslim eden öğrenci yeniden giremiyor', tekD2.kod === 409, `${tekD2.kod} ${JSON.stringify(tekD2.v).slice(0, 120)}`);
+const dCanli = await istek(B, '/api/online-sonuclar', undefined, HB);
+const dNolar = (dCanli.v.oturumlar || []).filter((o) => o.sinavId === 'DELIL-W').map((o) => o.ogrNo).sort().join(',');
+kontrol('Sürüm: canlı tablo boşalmadı', dNolar === '2023104015,2023104024', dNolar);
+const dYeni = await dtanimla({ aktif: true, dySayisi: 2 }, DSORU.concat([{ id: 'd4', tur: 'dy', metin: 'Önerme dört', dogruDY: 'Y' }]));
+await new Promise((r) => setTimeout(r, 2700));
+const dCanli2 = await istek(A, '/api/online-sonuclar', undefined, HB);
+const dNolar2 = (dCanli2.v.oturumlar || []).filter((o) => o.sinavId === 'DELIL-W').map((o) => o.ogrNo).sort().join(',');
+const devD1b = await istek(A, '/api/ogrenci-cevap', { token: T1, soruId: oD1.v.sorular[2].id, secim: 'A' }, { authorization: `Bearer ${T1}` });
+kontrol('Sürüm: sorular değişince yeni sürüm; eski oturumlar tabloda, sınavdaki öğrenci devam', dYeni.v.sinavSurumId !== dt1.v.sinavSurumId && dNolar2 === '2023104015,2023104024' && devD1b.kod === 200, `${dYeni.v.sinavSurumId} ${dNolar2} ${devD1b.kod}`);
 console.log(hata === 0 ? '\n=== WORKER + D1: TÜM KONTROLLER GEÇTİ ===' : `\n=== WORKER + D1: ${hata} HATA ===`);
 process.exit(hata ? 1 : 0);

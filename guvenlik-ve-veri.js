@@ -11588,6 +11588,224 @@
   }
 
   /* Dışa Aktarılan Evrensel API */
+  /* ── Sınav kağıdı mührü (itiraz delili, v61) ─────────────────────────────
+     Her öğrencinin kendi kağıdı (kendi sırası, gördüğü şıklar, kendi anahtarı), cevapları ve cevap saatleri
+     teslim anında sunucu tarafından mühürlenir. Mühür = içeriğin SHA-256 parmak izi + sunucunun gizli
+     anahtarıyla HMAC-SHA-256 imzası. Tek harf değişirse parmak izi, zaman değişirse imza tutmaz.
+     Tüm saatler SUNUCU saatidir ve Türkiye saatiyle (UTC+3, yaz saati yok) yazılır. */
+  function trSaatMetni(ms) {
+    const n = Number(ms);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n + 3 * 3600 * 1000).toISOString();
+    return `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)} ${d.slice(11, 19)}`;
+  }
+  function siraliGirdiler(nesne, donustur = (v) => v) {
+    const o = nesne && typeof nesne === 'object' ? nesne : {};
+    return Object.keys(o).sort().map((k) => [String(k), donustur(o[k])]);
+  }
+  /* Mühürlenen içerik: yalnız değişmeyen alanlar, sabit anahtar sırasıyla (aynı oturumdan her zaman aynı metin çıkar) */
+  function uretTeslimIcerigi(ot, teslimMs) {
+    const o = ot && typeof ot === 'object' ? ot : {};
+    const sorular = (Array.isArray(o.sorular) ? o.sorular : []).map((q, i) => ({
+      sira: i + 1,
+      id: String(q.id || `S-${i + 1}`),
+      tur: String(q.tur || ''),
+      metin: String(q.metin || ''),
+      siklar: Array.isArray(q.siklar) ? q.siklar.map((x) => String(x)) : [],
+      dogruHarf: q.tur === 'test' ? String(q.dogruHarf || '').toUpperCase() : '',
+      dogruDY: q.tur === 'dy' ? String(q.dogruDY || '').toUpperCase() : '',
+      orijinalDogruHarf: String(q.orijinalDogruHarf || ''),
+      secenekHaritasi: siraliGirdiler(q.secenekHaritasi, (v) => String(v))
+    }));
+    return {
+      belge: 'TESLIM-ICERIGI',
+      surum: 1,
+      sinavId: String(o.sinavId || ''),
+      sinavSurumId: String(o.sinavSurumId || ''),
+      ogrNo: String(o.ogrNo || ''),
+      baslamaMs: Number(o.baslamaMs) || 0,
+      teslimMs: Number(teslimMs) || 0,
+      sorular,
+      cevaplar: siraliGirdiler(o.cevaplar, (v) => String(v === undefined || v === null ? '' : v)),
+      cevapZamanlari: siraliGirdiler(o.cevapZamanlari, (v) => Number(v) || 0),
+      puan: Number(o.puan) || 0,
+      dogruSayisi: Number(o.dogruSayisi) || 0
+    };
+  }
+  function muhurOzeti(nesne, etiket) {
+    return uretDelilLogHash(JSON.stringify(nesne), `MUHUR-${String(etiket || '')}`);
+  }
+  function imzalaMuhur(sir, etiket, ozet, zamanMs) {
+    const b = hmacSha256Bayt(String(sir || ''), `${String(etiket || '')}|${String(ozet || '')}|${Number(zamanMs) || 0}`);
+    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+  }
+  function uretMuhur(sir, etiket, nesne, zamanMs = Date.now()) {
+    const z = Number(zamanMs) || Date.now();
+    const ozet = muhurOzeti(nesne, etiket);
+    return {
+      etiket: String(etiket || ''),
+      algoritma: 'SHA-256 parmak izi + HMAC-SHA-256 sunucu imzası',
+      zamanMs: z,
+      zamanTR: `${trSaatMetni(z)} (Türkiye saati, UTC+3)`,
+      zamanUTC: new Date(z).toISOString(),
+      ozet,
+      imza: imzalaMuhur(sir, etiket, ozet, z)
+    };
+  }
+  function dogrulaMuhur(sir, nesne, muhur) {
+    if (!muhur || typeof muhur !== 'object' || !muhur.ozet || !muhur.imza) return { gecerli: false, sebep: 'Mühür bulunamadı.' };
+    const ozet = muhurOzeti(nesne, muhur.etiket);
+    if (ozet !== String(muhur.ozet)) return { gecerli: false, sebep: 'İçerik değiştirilmiş: parmak izi tutmuyor.' };
+    const imza = imzalaMuhur(sir, muhur.etiket, ozet, muhur.zamanMs);
+    if (!sabitSureliEsitMi(imza, String(muhur.imza))) return { gecerli: false, sebep: 'Sunucu imzası geçersiz: mühür bu sunucuda üretilmemiş ya da mühür saati değiştirilmiş.' };
+    if (muhur.zamanTR && muhur.zamanTR !== `${trSaatMetni(muhur.zamanMs)} (Türkiye saati, UTC+3)`) return { gecerli: false, sebep: 'Mühür saati yazısı değiştirilmiş.' };
+    return { gecerli: true, sebep: '', zamanTR: `${trSaatMetni(muhur.zamanMs)} (Türkiye saati, UTC+3)` };
+  }
+  /* Teslim anı: mühür üretilir, teslim fişi kodu mührün parmak izinden alınır (fiş artık soru setini de kanıtlar) */
+  function muhurleTeslim(sir, ot, teslimMs) {
+    const icerik = uretTeslimIcerigi(ot, teslimMs);
+    const muhur = uretMuhur(sir, 'TESLIM', icerik, teslimMs);
+    return { muhur, teslimKodu: `#TESLIM-${muhur.ozet.slice(0, 12)}` };
+  }
+  /* Öğretmenin indirdiği paket: okunur kağıt görünümü + mühürlü ham içerik + olaylar. Mühür ayrıca eklenir. */
+  function uretOgrenciDelilPaketi({ oturum, sinav, ihlalKaydi, olaylar, sir, olusturmaMs } = {}) {
+    const ot = oturum && typeof oturum === 'object' ? oturum : {};
+    const s = sinav && typeof sinav === 'object' ? sinav : {};
+    const ik = ihlalKaydi && typeof ihlalKaydi === 'object' ? ihlalKaydi : {};
+    const sonuc = ot.sonuc && typeof ot.sonuc === 'object' ? ot.sonuc : {};
+    const cevaplar = ot.cevaplar && typeof ot.cevaplar === 'object' ? ot.cevaplar : {};
+    const zamanlar = ot.cevapZamanlari && typeof ot.cevapZamanlari === 'object' ? ot.cevapZamanlari : {};
+    const teslimMs = Number(sonuc.teslimMs) || (ot.teslimZamani ? Date.parse(ot.teslimZamani) : 0) || 0;
+    const harfler = ['A', 'B', 'C', 'D', 'E', 'F'];
+    const kagit = (Array.isArray(ot.sorular) ? ot.sorular : []).map((q, i) => {
+      const id = String(q.id || `S-${i + 1}`);
+      const vHam = Object.prototype.hasOwnProperty.call(cevaplar, id) ? String(cevaplar[id] === null || cevaplar[id] === undefined ? '' : cevaplar[id]) : '';
+      const v = vHam.trim().toUpperCase();
+      const harita = q.secenekHaritasi && typeof q.secenekHaritasi === 'object' ? q.secenekHaritasi : {};
+      let dogru = '';
+      let siklar = [];
+      if (q.tur === 'dy') {
+        dogru = String(q.dogruDY || '').toUpperCase();
+        siklar = [{ harf: 'D', metin: 'Doğru' }, { harf: 'Y', metin: 'Yanlış' }];
+      } else if (q.tur === 'test') {
+        dogru = String(q.dogruHarf || '').toUpperCase();
+        siklar = (Array.isArray(q.siklar) ? q.siklar : []).map((m, j) => ({ harf: harfler[j] || String(j + 1), metin: String(m), asilHarf: String(harita[harfler[j]] || '') }));
+      }
+      const sonucYazi = q.tur === 'klasik' ? 'Öğretmen değerlendirir' : (!v ? 'BOŞ' : (v === dogru ? 'DOĞRU' : 'YANLIŞ'));
+      const cevapMs = Number(zamanlar[id]) || 0;
+      return {
+        sira: i + 1,
+        soruId: id,
+        tur: q.tur === 'dy' ? 'Doğru/Yanlış' : (q.tur === 'test' ? 'Çoktan seçmeli' : 'Açık uçlu'),
+        metin: String(q.metin || ''),
+        siklar,
+        ogrencininKagidindaDogru: dogru,
+        asilAnahtardaDogru: q.tur === 'test' ? String(q.orijinalDogruHarf || harita[dogru] || dogru) : dogru,
+        verilen: q.tur === 'klasik' ? vHam : v,
+        verilenAsilHarf: q.tur === 'test' && v ? String(harita[v] || v) : v,
+        sonuc: sonucYazi,
+        cevapZamanTR: cevapMs ? trSaatMetni(cevapMs) : ''
+      };
+    });
+    const teslimIcerigi = ot.teslimMuhru ? uretTeslimIcerigi(ot, ot.teslimMuhru.zamanMs) : null;
+    const teslimDogrulama = ot.teslimMuhru && sir ? dogrulaMuhur(sir, teslimIcerigi, ot.teslimMuhru) : null;
+    const bitti = Boolean(ot.bitti);
+    const olayListesi = (Array.isArray(olaylar) ? olaylar : []).map((x) => ({
+      sunucuZamanTR: trSaatMetni(Number(x.sunucuMs) || Date.parse(String(x.zamanIso || '')) || 0),
+      cihazZamani: String(x.yerelZaman || ''),
+      olayTuru: String(x.olayTuru || ''),
+      soruNo: x.aktifSoruNo !== undefined ? x.aktifSoruNo : '',
+      aciklama: String(x.aciklama || ''),
+      oncekiHash: String(x.oncekiHash || ''),
+      olayHash: String(x.olayHash || '')
+    }));
+    return {
+      belge: 'Online Sınav — Öğrenci Sınav Kağıdı ve Delil Paketi',
+      surum: 1,
+      saatNotu: 'Bu belgedeki tüm saatler sunucu saatidir ve Türkiye saatiyle (UTC+3) yazılmıştır. "Cihaz zamanı" öğrencinin kendi cihazının saatidir, yalnız bilgi içindir.',
+      olusturmaTR: `${trSaatMetni(olusturmaMs || Date.now())} (Türkiye saati, UTC+3)`,
+      sinav: {
+        sinavId: String(ot.sinavId || s.sinavId || ''),
+        sinavSurumId: String(ot.sinavSurumId || ''),
+        baslik: String(s.baslik || ''),
+        dersAd: String(s.dersAd || ''),
+        sinavTuru: String(s.sinavTuru || ''),
+        sureDk: Number(s.sureDk) || 0,
+        maksIhlal: Number(s.maksIhlal) || 0
+      },
+      ogrenci: { ogrNo: String(ot.ogrNo || ''), adSoyad: String(ot.adSoyad || '') },
+      oturum: {
+        baslamaTR: trSaatMetni(ot.baslamaMs),
+        sureSonuTR: trSaatMetni(ot.bitisMs),
+        teslimTR: teslimMs ? trSaatMetni(teslimMs) : '',
+        durum: bitti ? 'Teslim edildi' : (Date.now() >= Number(ot.bitisMs || Infinity) ? 'Süre doldu (teslim bekliyor)' : 'Sınav sürüyor'),
+        teslimSebebi: String(sonuc.teslimSebebi || ''),
+        teslimKodu: String(ot.teslimKodu || sonuc.teslimKodu || ''),
+        puan: ot.puan !== undefined ? Number(ot.puan) : null,
+        dogruSayisi: ot.dogruSayisi !== undefined ? Number(ot.dogruSayisi) : null,
+        toplamSoru: kagit.length,
+        yenidenBaglanma: Number(ot.yenidenBaglanma) || 0
+      },
+      kagit,
+      ihlaller: {
+        sayi: Number(ik.ihlalSayisi) || 0,
+        liste: (Array.isArray(ik.ihlaller) ? ik.ihlaller : []).map((x) => ({ zamanTR: trSaatMetni(x.zamanMs), tur: String(x.tur || '') })),
+        kopmalar: (Array.isArray(ik.kopmalar) ? ik.kopmalar : []).map((x) => ({ zamanTR: trSaatMetni(x.zamanMs), sureSn: Math.round((Number(x.sureMs) || 0) / 1000) }))
+      },
+      olaylar: olayListesi,
+      teslimMuhru: ot.teslimMuhru || null,
+      teslimMuhruDurumu: !ot.teslimMuhru
+        ? (bitti ? 'Bu oturum mühür özelliğinden önce teslim edilmiş; teslim mührü yok.' : 'Sınav henüz teslim edilmedi; teslim mührü teslimde oluşur.')
+        : (teslimDogrulama && teslimDogrulama.gecerli ? 'GEÇERLİ: kağıt, cevaplar ve cevap saatleri teslim anından beri değişmemiş.' : `GEÇERSİZ: ${(teslimDogrulama && teslimDogrulama.sebep) || 'doğrulanamadı'}`),
+      teslimIcerigi
+    };
+  }
+  /* Paket doğrulama: hem paket mührü hem (varsa) içindeki teslim mührü kontrol edilir */
+  function dogrulaOgrenciDelilPaketi(sir, paket, muhur) {
+    const p = dogrulaMuhur(sir, paket, muhur);
+    if (!p.gecerli) return { gecerli: false, sebep: `Paket mührü: ${p.sebep}` };
+    if (paket && paket.teslimMuhru) {
+      if (!paket.teslimIcerigi) return { gecerli: false, sebep: 'Teslim içeriği eksik.' };
+      const t = dogrulaMuhur(sir, paket.teslimIcerigi, paket.teslimMuhru);
+      if (!t.gecerli) return { gecerli: false, sebep: `Teslim mührü: ${t.sebep}` };
+      const kod = `#TESLIM-${String(paket.teslimMuhru.ozet).slice(0, 12)}`;
+      if (paket.oturum && paket.oturum.teslimKodu && paket.oturum.teslimKodu !== kod) return { gecerli: false, sebep: 'Teslim fişi kodu mühürle uyuşmuyor.' };
+      return { gecerli: true, sebep: '', paketZamanTR: p.zamanTR, teslimZamanTR: t.zamanTR, teslimKodu: kod };
+    }
+    return { gecerli: true, sebep: '', paketZamanTR: p.zamanTR, teslimZamanTR: '', teslimKodu: '' };
+  }
+
+  /* ── Sınav sürümü (v61) ──
+     Aynı sınav aynı sorularla yeniden kaydedilir/başlatılırsa sürüm korunur. Sorular değişirse yeni sürüm açılır,
+     eski sürümler "oncekiSurumler"de tutulur: o oturumlar geçerli sayılır (devam eder, teslim eden yeniden giremez). */
+  function uretSoruSetiOzeti(sorular) {
+    const l = (Array.isArray(sorular) ? sorular : []).map((q, i) => [
+      String((q && q.id) || `S-${i + 1}`), String((q && q.tur) || ''), String((q && q.metin) || ''),
+      (Array.isArray(q && q.siklar) ? q.siklar : []).map((x) => String(x)),
+      String((q && q.dogruHarf) || ''), String((q && q.dogruDY) || '')
+    ]);
+    return uretDelilLogHash(JSON.stringify(l), 'SORU-SETI');
+  }
+  function belirleSinavSurumu(onceki, sinavId, sorular, yeniSurumId) {
+    const o = onceki && typeof onceki === 'object' ? onceki : {};
+    const ozet = uretSoruSetiOzeti(sorular);
+    const ayniSinav = Boolean(o.sinavSurumId) && String(o.sinavId || '') === String(sinavId || '');
+    const eskiler = Array.isArray(o.oncekiSurumler) ? o.oncekiSurumler.map(String) : [];
+    if (ayniSinav) {
+      const oncekiOzet = o.soruSetiOzeti || uretSoruSetiOzeti(o.sorular);
+      if (oncekiOzet === ozet) return { sinavSurumId: String(o.sinavSurumId), soruSetiOzeti: ozet, oncekiSurumler: eskiler.slice(-10), surumKorundu: true };
+      const liste = eskiler.concat([String(o.sinavSurumId)]).filter((x, i, d) => x && d.indexOf(x) === i && x !== yeniSurumId).slice(-10);
+      return { sinavSurumId: String(yeniSurumId), soruSetiOzeti: ozet, oncekiSurumler: liste, surumKorundu: false };
+    }
+    return { sinavSurumId: String(yeniSurumId), soruSetiOzeti: ozet, oncekiSurumler: [], surumKorundu: false };
+  }
+  function surumKabulEdilirMi(aktifSinav, surum) {
+    const a = aktifSinav && typeof aktifSinav === 'object' ? aktifSinav : {};
+    const s = String(surum || 'SURUM-BASLANGIC-1');
+    if (s === String(a.sinavSurumId || 'SURUM-BASLANGIC-1')) return true;
+    return Array.isArray(a.oncekiSurumler) && a.oncekiSurumler.map(String).includes(s);
+  }
+
   const SinavOptikCekirdek = {
     cozHtmlEntities,
     guvenliURL,
@@ -11733,6 +11951,16 @@
     uretSifreHashSync,
     dogrulaSifreHashSync,
     uretDelilLogHash,
+    uretSoruSetiOzeti,
+    belirleSinavSurumu,
+    surumKabulEdilirMi,
+    trSaatMetni,
+    uretTeslimIcerigi,
+    uretMuhur,
+    dogrulaMuhur,
+    muhurleTeslim,
+    uretOgrenciDelilPaketi,
+    dogrulaOgrenciDelilPaketi,
     olusturKioskDelilLogKaydi,
     uretResmiDelilLogRaporuTXT,
     uretDelilLogCSV,
