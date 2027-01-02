@@ -108,19 +108,24 @@ async function gonderOgrenciEpostasi(env, ep) {
 function sonucYayinKimligi(hoca, sinavId) {
   return Cekirdek.uretDelilLogHash(`${hoca}|${sinavId}`, 'SONUC-YAYIN').slice(0, 24);
 }
-function temizleSonucKaydi(r) {
+/* Öğretmenin seçtiği görünürlük: puan = yalnız puan/sayılar; dogruyanlis = soru soru doğru/yanlış, doğru cevap GİZLİ (varsayılan);
+   tam = doğru cevap da görünür. Gizlenen bilgi sunucuya hiç yazılmaz (yalnız ekranda saklanmaz). */
+const SONUC_GORUNUMLERI = ['puan', 'dogruyanlis', 'tam'];
+function cozSonucGorunumu(deger) { return SONUC_GORUNUMLERI.includes(deger) ? deger : 'dogruyanlis'; }
+function temizleSonucKaydi(r, gorunum = 'dogruyanlis') {
   if (!r || typeof r !== 'object') return null;
   const ogrNo = String(r.ogrNo || '').trim().slice(0, 40);
   if (!ogrNo || /^BEKLEYEN/i.test(ogrNo) || ogrNo.includes('?')) return null;
   const sayi = (x) => Math.max(0, Math.min(1000, Number(x) || 0));
   const durumlar = ['dogru', 'yanlis', 'bos', 'iptal', 'herkese'];
-  const sorular = (Array.isArray(r.sorular) ? r.sorular : []).slice(0, 150).map((q) => ({
+  const gor = cozSonucGorunumu(gorunum);
+  const sorular = gor === 'puan' ? [] : (Array.isArray(r.sorular) ? r.sorular : []).slice(0, 150).map((q) => ({
     no: String((q && q.no) || '').slice(0, 10),
     verilen: String((q && q.verilen) || '').replace(/[^A-EDY]/gi, '').toUpperCase().slice(0, 3),
-    dogru: String((q && q.dogru) || '').replace(/[^A-EDY|*]/gi, '').toUpperCase().slice(0, 9),
+    dogru: gor === 'tam' ? String((q && q.dogru) || '').replace(/[^A-EDY|*]/gi, '').toUpperCase().slice(0, 9) : '',
     durum: durumlar.includes(q && q.durum) ? q.durum : 'bos'
   }));
-  return { ogrNo, adSoyad: String(r.adSoyad || '').slice(0, 96), puan: Math.round(sayi(r.puan) * 100) / 100, dogru: sayi(r.dogru), yanlis: sayi(r.yanlis), bos: sayi(r.bos), sorular };
+  return { ogrNo, adSoyad: String(r.adSoyad || '').slice(0, 96), puan: Math.round(sayi(r.puan) * 100) / 100, dogru: sayi(r.dogru), yanlis: sayi(r.yanlis), bos: sayi(r.bos), gorunum: gor, sorular };
 }
 async function yazSonucYayini(env, hoca, yayinId, baslik, sonuclar) {
   const zaman = Date.now();
@@ -2308,10 +2313,11 @@ export default {
         if (!sinavId) return gonderJson(400, { hata: 'Sınav belirtilmedi.' });
         const yayinId = sonucYayinKimligi(hoca, sinavId);
         if (govde.geriAl) { await yazSonucYayini(env, hoca, yayinId, {}, []); return gonderJson(200, { basarili: true, geriAlindi: true }); }
-        const sonuclar = (Array.isArray(govde.sonuclar) ? govde.sonuclar : []).slice(0, 400).map(temizleSonucKaydi).filter(Boolean);
+        const gorunum = cozSonucGorunumu(govde.gorunum);
+        const sonuclar = (Array.isArray(govde.sonuclar) ? govde.sonuclar : []).slice(0, 400).map((r) => temizleSonucKaydi(r, gorunum)).filter(Boolean);
         const baslik = { sinavAdi: String(govde.sinavAdi || '').slice(0, 120), dersAdi: String(govde.dersAdi || '').slice(0, 120), kurallarNotu: String(govde.kurallarNotu || '').slice(0, 300) };
         await yazSonucYayini(env, hoca, yayinId, baslik, sonuclar);
-        return gonderJson(200, { basarili: true, yayinlanan: sonuclar.length, yayinId });
+        return gonderJson(200, { basarili: true, yayinlanan: sonuclar.length, yayinId, gorunum });
       } catch (err) {
         return sunucuHataYaniti(err);
       }

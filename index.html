@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Evrensel Sınav Kağıdı Stüdyosu &amp; Mobil Optik Okuyucu (OMR)</title>
-  <link rel="stylesheet" href="ortak.css?v=20270102d" />
+  <link rel="stylesheet" href="ortak.css?v=20270102e" />
   <link rel="manifest" href="manifest-studyo.webmanifest" />
   <meta name="theme-color" content="#2F5BEA" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -1962,7 +1962,13 @@
             <button type="button" class="btn btn-kucuk" id="btn-itirazlar-yenile">İtirazlar</button>
           </div>
         </div>
-        <div style="font-size:var(--yazi-xs); color:var(--metin-ikincil);">Her öğrenci yalnız kendi sonucunu görür (öğrenci hesabıyla giriş yapınca): doğru/yanlış/boş, puan, soru soru kendi cevabı ve doğru cevap. Kopya şüphesi öğrenciye hiçbir zaman gösterilmez. Siz açmadan hiçbir sonuç görünmez.</div>
+        <label class="etiket" for="sonuc-gorunum" style="margin-top:2px;">Öğrenci ne görsün?</label>
+        <select id="sonuc-gorunum" style="max-width:100%; margin-bottom:6px;">
+          <option value="dogruyanlis" selected>Puan + soru soru doğru/yanlış (doğru cevap gizli)</option>
+          <option value="puan">Yalnız puan ve doğru/yanlış/boş sayısı</option>
+          <option value="tam">Tam: doğru cevaplar da görünür</option>
+        </select>
+        <div style="font-size:var(--yazi-xs); color:var(--metin-ikincil);">Her öğrenci yalnız kendi sonucunu görür (öğrenci hesabıyla giriş yapınca). Soru metinleri hiçbir seçenekte gösterilmez. Gizlediğiniz bilgi sunucuya hiç gönderilmez. Kopya şüphesi öğrenciye hiçbir zaman gösterilmez. Siz açmadan hiçbir sonuç görünmez. Seçimi değiştirmek için yeniden "Sonuçları öğrencilere aç" deyin.</div>
         <div id="sonuc-yayin-mesaj" style="margin-top:6px; font-size:var(--yazi-sm);"></div>
         <div id="liste-itirazlar" style="margin-top:6px;"></div>
       </div>
@@ -3768,7 +3774,7 @@
 
   <script src="qrcode-generator.js"></script>
   <script src="xlsx.full.min.js"></script>
-  <script src="guvenlik-ve-veri.js?v=20270102d"></script>
-  <script src="studyo-uygulama.js?v=20270102d"></script>
+  <script src="guvenlik-ve-veri.js?v=20270102e"></script>
+  <script src="studyo-uygulama.js?v=20270102e"></script>
 </body>
 </html>

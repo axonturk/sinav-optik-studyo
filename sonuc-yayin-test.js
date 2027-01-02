@@ -65,7 +65,7 @@ const SIFRE = 'Ilk.Sifre2026';
     const benim = await api('/api/ogrenci/sonuclarim', { ogrNo: '2023104015', girisToken: TOK });
     const s1 = (benim.v.sonuclar || [])[0] || {};
     kontrol('Öğrenci yalnız KENDİ sonucunu görür (1 kayıt, kendi numarası, puan 85, 3D/1Y/0B)', benim.kod === 200 && benim.v.sonuclar.length === 1 && s1.ogrNo === '2023104015' && s1.puan === 85 && s1.dogru === 3 && s1.yanlis === 1, JSON.stringify(benim.v).slice(0, 200));
-    kontrol('Soru soru kendi işareti, doğru cevap ve iptal bilgisi gelir; sınav adı ve kural notu var', s1.sorular.length === 4 && s1.sorular[1].verilen === 'C' && s1.sorular[1].dogru === 'B' && s1.sorular[3].durum === 'iptal' && s1.sinavAdi === 'Ağ Vize' && s1.kurallarNotu === 'İptal: TEST-4', JSON.stringify(s1.sorular));
+    kontrol('Varsayılan (seçim yok): soru soru kendi işareti + doğru/yanlış gelir, DOĞRU CEVAP SUNUCUDAN HİÇ GELMEZ; iptal, sınav adı ve kural notu var', s1.gorunum === 'dogruyanlis' && s1.sorular.length === 4 && s1.sorular[1].verilen === 'C' && s1.sorular[1].durum === 'yanlis' && s1.sorular.every((q) => q.dogru === '') && !/"dogru":"[A-E]/.test(JSON.stringify(benim.v)) && s1.sorular[3].durum === 'iptal' && s1.sinavAdi === 'Ağ Vize' && s1.kurallarNotu === 'İptal: TEST-4', JSON.stringify(s1.sorular));
     kontrol('Öğrenciye kalan itiraz hakkı gelir (henüz itiraz yok: 10)', benim.v.kalanItiraz === 10, String(benim.v.kalanItiraz));
     kontrol('Kopya şüphesi (öğretmenin gönderdiği fazladan alan dahil) öğrenciye hiç gitmez', !/kopya|benzerlik|supheli/i.test(JSON.stringify(benim.v)), JSON.stringify(benim.v).slice(0, 160));
 
@@ -96,10 +96,32 @@ const SIFRE = 'Ilk.Sifre2026';
       const q = (sel) => (k && k.querySelector(sel)) || null;
       return { gorunur: k && !k.hidden, metin: k ? k.textContent.replace(/\s+/g, ' ') : '', balon: k ? k.querySelectorAll('tbody tr').length : 0, itiraz: k ? k.querySelectorAll('[data-itiraz-yayin]').length : 0,
         puan: q('[data-sonuc-puan]') ? q('[data-sonuc-puan]').textContent : '', dyb: q('[data-sonuc-dyb]') ? q('[data-sonuc-dyb]').textContent.replace(/\s+/g, ' ') : '',
-        kalan: q('[data-kalan-itiraz]') ? q('[data-kalan-itiraz]').getAttribute('data-kalan-itiraz') : '', kapali: k ? k.querySelectorAll('[data-itiraz-yayin][disabled]').length : 0 };
+        yesil: k ? [...k.querySelectorAll('tbody span')].filter((e) => /21, 128, 61|15803d/i.test(e.getAttribute('style') || '')).length : -1, kalan: q('[data-kalan-itiraz]') ? q('[data-kalan-itiraz]').getAttribute('data-kalan-itiraz') : '', kapali: k ? k.querySelectorAll('[data-itiraz-yayin][disabled]').length : 0 };
     });
     kontrol('Öğrenci ekranında "Sonuçlarım": büyük puan, renkli D/Y/B, kural notu, soru satırları ve itiraz düğmeleri', ekran.gorunur && ekran.puan === '85' && /3 doğru/.test(ekran.dyb) && /1 yanlış/.test(ekran.dyb) && /0 boş/.test(ekran.dyb) && /İptal: TEST-4/.test(ekran.metin) && ekran.balon === 4 && ekran.itiraz === 4, JSON.stringify(ekran).slice(0, 240));
     kontrol('Günlük itiraz hakkı bitince "0 / 10" yazar ve İtiraz düğmeleri kapanır', ekran.kalan === '0' && /İtiraz hakkın \(bugün\): 0 \/ 10/.test(ekran.metin) && ekran.kapali === 4, JSON.stringify({ kalan: ekran.kalan, kapali: ekran.kapali }));
+
+    kontrol('Ekranda doğru cevap halkası yok, "Doğru cevaplar gösterilmiyor" notu var', /Doğru cevaplar öğretmenin kararıyla gösterilmiyor/.test(ekran.metin) && ekran.yesil === 0, JSON.stringify({ yesil: ekran.yesil }));
+
+    // "Tam": doğru cevap da gelir ve yeşil halkayla görünür
+    const yayTam = await api('/api/sonuc-yayinla', { sinavId: 'KS-T1', gorunum: 'tam', sinavAdi: 'Ağ Vize', sonuclar }, HB);
+    const tam = ((await api('/api/ogrenci/sonuclarim', { ogrNo: '2023104015', girisToken: TOK })).v.sonuclar || [])[0] || {};
+    kontrol('"Tam" seçilince doğru cevap da gelir (2. soru: B)', yayTam.kod === 200 && yayTam.v.gorunum === 'tam' && tam.gorunum === 'tam' && tam.sorular[1].dogru === 'B', JSON.stringify(tam.sorular || []));
+    await s.evaluate(() => document.getElementById('btn-kiosk-sonuclarim').click());
+    await bekle(800);
+    const yesilTam = await s.evaluate(() => [...document.querySelectorAll('#kiosk-sonuclarim tbody span')].filter((e) => /21, 128, 61|15803d/i.test(e.getAttribute('style') || '')).length);
+    kontrol('"Tam"da ekranda yeşil doğru cevap halkaları görünür', yesilTam >= 3, String(yesilTam));
+
+    // "Yalnız puan": soru satırı hiç gelmez
+    const yayPuan = await api('/api/sonuc-yayinla', { sinavId: 'KS-T1', gorunum: 'puan', sinavAdi: 'Ağ Vize', sonuclar }, HB);
+    const puanli = ((await api('/api/ogrenci/sonuclarim', { ogrNo: '2023104015', girisToken: TOK })).v.sonuclar || [])[0] || {};
+    kontrol('"Yalnız puan": puan ve sayılar gelir, soru soru hiçbir satır gelmez', yayPuan.kod === 200 && puanli.gorunum === 'puan' && puanli.puan === 85 && puanli.dogru === 3 && Array.isArray(puanli.sorular) && puanli.sorular.length === 0, JSON.stringify(puanli).slice(0, 200));
+    await s.evaluate(() => document.getElementById('btn-kiosk-sonuclarim').click());
+    await bekle(800);
+    const puanEkran = await s.evaluate(() => { const k = document.getElementById('kiosk-sonuclarim'); return { not: Boolean(k.querySelector('[data-sonuc-yalniz-puan]')), satir: k.querySelectorAll('tbody tr').length, puan: (k.querySelector('[data-sonuc-puan]') || {}).textContent }; });
+    kontrol('"Yalnız puan" ekranı: puan görünür, tablo yok, açıklama notu var', puanEkran.not && puanEkran.satir === 0 && puanEkran.puan === '85', JSON.stringify(puanEkran));
+    const bilinmeyen = await api('/api/sonuc-yayinla', { sinavId: 'KS-T1', gorunum: 'herseyi-goster', sinavAdi: 'Ağ Vize', sonuclar }, HB);
+    kontrol('Bilinmeyen seçim güvenli tarafa düşer (doğru cevap gizli)', bilinmeyen.v.gorunum === 'dogruyanlis');
 
     // Geri al
     const geri = await api('/api/sonuc-yayinla', { sinavId: 'KS-T1', geriAl: true }, HB);

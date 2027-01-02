@@ -102,6 +102,7 @@ const sB = (sonucB.v.sonuclar || [])[0] || {};
 kontrol('D1: öğrenci yalnız kendi sonucunu görür (başka kopyada da); kopya alanı yok', sonucB.kod === 200 && sonucB.v.sonuclar.length === 1 && sB.ogrNo === '2023104015' && sB.puan === 70 && !/benzerlik|kopya/i.test(JSON.stringify(sonucB.v)), `${ogrGiris.kod} ${JSON.stringify(sonucB.v).slice(0, 160)}`);
 const baskasi = await istek(A, '/api/ogrenci/sonuclarim', { ogrNo: '2023104024', girisToken: ogrGiris.v.girisToken });
 kontrol('D1: başkasının numarasıyla sonuç görülemez (401)', baskasi.kod === 401);
+kontrol('D1: varsayılan görünümde doğru cevap sunucudan gelmez', sB.gorunum === 'dogruyanlis' && (sB.sorular || []).length === 1 && sB.sorular[0].dogru === '' && sB.sorular[0].durum === 'dogru', JSON.stringify(sB.sorular));
 const itz = await istek(B, '/api/ogrenci/itiraz', { ogrNo: '2023104015', girisToken: ogrGiris.v.girisToken, yayinId: sB.yayinId, soruNo: '1', aciklama: 'kontrol eder misiniz' });
 const itzListe = await istek(A, '/api/itirazlar', {}, HB);
 kontrol('D1: kalan itiraz hakkı 10 → 9 (başka kopyada da)', sonucB.v.kalanItiraz === 10 && itz.v.kalanItiraz === 9, `${sonucB.v.kalanItiraz} → ${itz.v.kalanItiraz}`);

@@ -8837,7 +8837,7 @@
         const secenek = /^D\/Y/.test(q.no) ? ['D', 'Y'] : ['A', 'B', 'C', 'D', 'E'];
         return secenek.map((h) => {
           const isaretli = String(q.verilen || '').includes(h);
-          const dogruMu = String(q.dogru || '').split('|').includes(h);
+          const dogruMu = Boolean(q.dogru) && String(q.dogru).split('|').includes(h);
           return `<span style="display:inline-block; width:20px; height:20px; line-height:18px; text-align:center; border-radius:50%; margin:0 1px; font-size:11px; border:2px solid ${dogruMu ? '#15803d' : '#94a3b8'}; background:${isaretli ? '#111827' : 'transparent'}; color:${isaretli ? '#fff' : 'inherit'};">${h}</span>`;
         }).join('');
       };
@@ -8851,10 +8851,11 @@
           </div>
           <div class="sonuc-cipler" data-sonuc-dyb><span class="cip-d">${k(r.dogru)} doğru</span><span class="cip-y">${k(r.yanlis)} yanlış</span><span class="cip-b">${k(r.bos)} boş</span></div>
           ${r.kurallarNotu ? `<div class="sonuc-not">Uygulanan kurallar: ${k(r.kurallarNotu)}</div>` : ''}
-          <div class="sonuc-not">Siyah daire senin işaretin, yeşil çerçeve doğru cevap.</div>
+          ${r.gorunum === 'puan' ? '<div class="sonuc-not" data-sonuc-yalniz-puan>Öğretmenin bu sınavda yalnız puanı ve doğru/yanlış/boş sayılarını açtı. Bir sorun olduğunu düşünüyorsan öğretmeninle görüş.</div>' : `
+          <div class="sonuc-not">${r.gorunum === 'tam' || (r.sorular || []).some((q) => q.dogru) ? 'Siyah daire senin işaretin, yeşil çerçeve doğru cevap.' : 'Siyah daire senin işaretin. Doğru cevaplar öğretmenin kararıyla gösterilmiyor.'}</div>
           <div class="tablo-sarmal" style="overflow:auto;"><table class="veri-tablo"><thead><tr><th>Soru</th><th>Kağıdındaki işaret</th><th>Sonuç</th><th></th></tr></thead><tbody>
           ${(r.sorular || []).map((q) => `<tr><td>${k(q.no)}</td><td style="white-space:nowrap;">${balon(q)}</td><td>${k(sonucEtiket[q.durum] || q.durum)}</td><td><button type="button" class="btn btn-kucuk btn-hayalet" data-itiraz-yayin="${k(r.yayinId)}" data-itiraz-soru="${k(q.no)}"${hakYok ? ' disabled title="Bugünkü itiraz hakkın bitti"' : ''}>İtiraz</button></td></tr>`).join('')}
-          </tbody></table></div></div>`).join('');
+          </tbody></table></div>`}</div>`).join('');
     } catch (_) {
       kutu.innerHTML = '<div style="color:var(--tehlike);">Sunucuya ulaşılamadı.</div>';
     }
@@ -17525,14 +17526,18 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
       if (!ks) { sonucYayinMesaj('Önce sınavı seçin ya da kaydedin (yeni sınav taslağının sonucu açılmaz).', false); return; }
       const sonuclar = yayinSonuclariniHazirla();
       if (!sonuclar.length) { sonucYayinMesaj('Açılacak sonuç yok (numarası kesinleşmiş okuma bulunamadı).', false); return; }
-      if (!window.confirm(`"${ks.ad}" sınavının ${sonuclar.length} öğrenci sonucu öğrenci hesaplarına açılsın mı?\n\nHer öğrenci yalnız kendi sonucunu görür. Kopya şüphesi gösterilmez. İstediğiniz an "Geri al" ile kapatabilirsiniz.`)) return;
+      const gorSec = document.getElementById('sonuc-gorunum');
+      const gorunum = gorSec ? gorSec.value : 'dogruyanlis';
+      const gorunumMetni = { dogruyanlis: 'puan + soru soru doğru/yanlış (doğru cevap gizli)', puan: 'yalnız puan ve sayılar', tam: 'doğru cevaplar da görünür' }[gorunum] || '';
+      if (!window.confirm(`"${ks.ad}" sınavının ${sonuclar.length} öğrenci sonucu öğrenci hesaplarına açılsın mı?\n\nÖğrenci görecek: ${gorunumMetni}.\nHer öğrenci yalnız kendi sonucunu görür. Kopya şüphesi gösterilmez. İstediğiniz an "Geri al" ile kapatabilirsiniz.`)) return;
       const ders = (durum.dersler || []).find((x) => x && x.id === durum.aktifDersId) || {};
       try {
-        const y = await fetch('/api/sonuc-yayinla', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('hoca_token') || ''}` }, body: JSON.stringify({ sinavId: ks.id, sinavAdi: ks.ad, dersAdi: [ders.kod, ders.ad].filter(Boolean).join(' '), kurallarNotu: typeof kurallarNotMetni === 'function' ? kurallarNotMetni() : '', sonuclar }) });
+        const y = await fetch('/api/sonuc-yayinla', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('hoca_token') || ''}` }, body: JSON.stringify({ sinavId: ks.id, gorunum, sinavAdi: ks.ad, dersAdi: [ders.kod, ders.ad].filter(Boolean).join(' '), kurallarNotu: typeof kurallarNotMetni === 'function' ? kurallarNotMetni() : '', sonuclar }) });
         const v = await y.json().catch(() => ({}));
         if (!y.ok) { sonucYayinMesaj(`⚠️ Açılamadı: ${v.hata || y.status}`, false); return; }
-        sonucYayinMesaj(`✅ ${v.yayinlanan} öğrencinin sonucu açıldı. Öğrenciler "Sonuçlarım"dan görebilir.`);
+        sonucYayinMesaj(`✅ ${v.yayinlanan} öğrencinin sonucu açıldı (${gorunumMetni}). Öğrenciler "Sonuçlarım"dan görebilir.`);
         ks.sonucYayinMs = Date.now();
+        ks.sonucGorunum = gorunum;
         verileriKaydet();
         if (typeof window.__guncelleYasamDongusuRozetUI === 'function') window.__guncelleYasamDongusuRozetUI();
         guncelleKayitDurumCubuguUI('kaydedildi', `📤 ${ks.ad}: ${v.yayinlanan} öğrenci sonucu açıldı`);
