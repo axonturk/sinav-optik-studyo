@@ -287,10 +287,13 @@ function kontrol(ad, kosul, detay = '') {
     await bekle(300);
     await pc.evaluate(() => { document.querySelector('.sekme-btn[data-sekme="sekme-analiz"]').click(); document.querySelector('#analiz-alt-sekmeler [data-alt="ogrenciler"]').click(); });
     await bekle(200);
+    const varsayilanGorunum = await pc.evaluate(() => document.getElementById('sonuc-gorunum').value);
+    await pc.evaluate(() => { const g = document.getElementById('sonuc-gorunum'); g.value = 'puan'; g.dispatchEvent(new Event('change', { bubbles: true })); });
     await pc.evaluate(() => document.getElementById('btn-sonuc-yayinla').click());
     let yayinMesaj = '';
     for (let i = 0; i < 20; i++) { await bekle(200); yayinMesaj = await pc.evaluate(() => document.getElementById('sonuc-yayin-mesaj').textContent); if (yayinMesaj) break; }
     kontrol('Öğretmen "Sonuçları öğrencilere aç" ile açık sınavın sonuçlarını açar', /2 öğrencinin sonucu açıldı/.test(yayinMesaj), yayinMesaj);
+    kontrol('Sonuç görünürlüğü varsayılanı "doğru cevap gizli"; seçilen "yalnız puan" sunucuya gider ve mesajda yazar', varsayilanGorunum === 'dogruyanlis' && /yalnız puan ve sayılar/.test(yayinMesaj), `${varsayilanGorunum} · ${yayinMesaj}`);
     await pc.evaluate(() => document.getElementById('btn-itirazlar-yenile').click());
     await bekle(600);
     const itirazMetin = await pc.evaluate(() => document.getElementById('liste-itirazlar').textContent);
