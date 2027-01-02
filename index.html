@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Evrensel Sınav Kağıdı Stüdyosu &amp; Mobil Optik Okuyucu (OMR)</title>
-  <link rel="stylesheet" href="ortak.css?v=20270102b" />
+  <link rel="stylesheet" href="ortak.css?v=20270102d" />
   <link rel="manifest" href="manifest-studyo.webmanifest" />
   <meta name="theme-color" content="#2F5BEA" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -2261,6 +2261,33 @@
          SEKME 6: ONLINE SINAV & SÜRELİ KARANTİNA (KİOSK) YÖNETİMİ
          ==================================================================== -->
     <section class="sekme-panel" id="sekme-online">
+      <!-- Hızlı Sınav Paneli: hazır sınavı tek kartta başlat / saat kur / durdur (telefonda öncelikli) -->
+      <div class="kart hizli-panel" id="hizli-sinav-paneli">
+        <div class="kart-baslik">
+          <span>⚡ Hızlı Sınav Paneli</span>
+          <span class="rozet rozet-sari" id="hp-sunucu-rozet">Sunucu durumu alınıyor…</span>
+        </div>
+        <label class="etiket" for="hp-sinav-sec">Sınav</label>
+        <select id="hp-sinav-sec"></select>
+        <div class="hp-bilgi" id="hp-sinav-bilgi"></div>
+        <div class="hp-mod" role="radiogroup" aria-label="Ne zaman başlasın?">
+          <label><input type="radio" name="hp-mod" value="simdi" checked /> <span>Şimdi başlat</span></label>
+          <label><input type="radio" name="hp-mod" value="saatli" /> <span>Saat kur</span></label>
+        </div>
+        <div class="hp-saat" id="hp-saat-alani" hidden>
+          <div><label class="etiket" for="hp-tarih">Tarih</label><input type="date" id="hp-tarih" /></div>
+          <div><label class="etiket" for="hp-bas-saat">Başlangıç</label><input type="time" id="hp-bas-saat" /></div>
+          <div><label class="etiket" for="hp-bit-saat">Bitiş</label><input type="time" id="hp-bit-saat" /></div>
+          <p class="hp-not">Saatler Türkiye saatidir. Öğrenci bu aralıkta girer; her öğrenciye sınav süresi kadar zaman verilir, bitiş saatini aşmaz.</p>
+        </div>
+        <button type="button" class="btn btn-birincil hp-ana-dugme" id="hp-ana-dugme">▶️ Şimdi başlat</button>
+        <div class="hp-canli" id="hp-canli" hidden>
+          <div><strong id="hp-sayi-sinavda">0</strong><span>sınavda</span></div>
+          <div><strong id="hp-sayi-teslim">0</strong><span>teslim etti</span></div>
+          <div><strong id="hp-sayi-ihlal">0</strong><span>ihlalli</span></div>
+        </div>
+        <div class="hp-mesaj" id="hp-mesaj" role="status"></div>
+      </div>
       <div class="iki-sutun-duzen">
         <!-- Sol Sütun: Kapsamlı Online Sınav Tanımlama Formu -->
         <div class="kart">
@@ -3741,7 +3768,7 @@
 
   <script src="qrcode-generator.js"></script>
   <script src="xlsx.full.min.js"></script>
-  <script src="guvenlik-ve-veri.js?v=20270102b"></script>
-  <script src="studyo-uygulama.js?v=20270102b"></script>
+  <script src="guvenlik-ve-veri.js?v=20270102d"></script>
+  <script src="studyo-uygulama.js?v=20270102d"></script>
 </body>
 </html>
