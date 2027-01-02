@@ -195,7 +195,7 @@ function kontrol(ad, kosul, detay = '') {
     kontrol('Bitişte kurallar/"Sınava Başla"/sayaç ve süre çubuğu gizli', !bitis.form && !bitis.ustCubuk && !bitis.sure && !bitis.basla, JSON.stringify(bitis));
     kontrol('Bitişte öğrenci oturumu bu cihazda kapanır (yenileyen önceki öğrenciyi görmez)', bitis.oturumKaydi === null);
     kontrol('Bitişte başlıktaki süre rozeti (20:00) gizli', !(await gorunur('#kiosk-kalan-sure')));
-    kontrol('Teslim fişi kodu satıra bölünmez', await s.evaluate(() => [...document.querySelectorAll('#kiosk-bitis-kart .kiosk-bitis-fis strong')].every((e) => getComputedStyle(e).whiteSpace === 'nowrap' && e.getClientRects().length === 1)));
+    kontrol('Teslim fişi ve zincir kodu satıra bölünmez; fiş kutusu karttan taşmaz', await s.evaluate(() => { const kodlar = [...document.querySelectorAll('#kiosk-bitis-kart .kiosk-bitis-fis .fis-kod')]; const f = document.querySelector('#kiosk-bitis-kart .kiosk-bitis-fis').getBoundingClientRect(); const k = document.getElementById('kiosk-bitis-kart').getBoundingClientRect(); return kodlar.length === 2 && kodlar.every((e) => getComputedStyle(e).whiteSpace === 'nowrap' && e.getClientRects().length === 1) && f.right <= k.right + 1 && f.left >= k.left - 1; }));
     await s.click('#btn-kiosk-bitis-cikis');
     await bekle(400);
     kontrol('"Çıkış yap" numara ekranına döner, fiş ekranı temizlenir', await gorunur('#kiosk-h-ogr-no') && !(await gorunur('#kiosk-soru-sahne')));

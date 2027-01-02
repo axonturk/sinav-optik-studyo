@@ -7993,8 +7993,9 @@
             <p>Öğrenci: <strong>${C.kacisHTML(ot.adSoyad)} (${C.kacisHTML(ot.ogrNo)})</strong></p>
             <p style="margin-top:0.35rem;">Doğru: <strong>${yetkiliDogru} / ${ot.sorular.length}</strong> · Puan: <strong>${yetkiliPuan}</strong> · İhlal: <strong>${ot.ihlalSayisi}</strong></p>
             <div class="kiosk-bitis-fis">
-              🛡️ Teslim Fişi: <strong>${C.kacisHTML(yetkiliFisKodu)}</strong> · Zincir: <strong>#${C.kacisHTML(zincirKisa)}</strong>
-              ${sunucuVeri && sunucuVeri.muhurZamanTR ? `<div style="margin-top:0.3rem;">🔏 Mühür: <strong>${C.kacisHTML(sunucuVeri.muhurZamanTR)}</strong></div>` : ''}
+              <span class="fis-satir">🛡️ Teslim Fişi: <strong class="fis-kod">${C.kacisHTML(yetkiliFisKodu)}</strong></span>
+              <span class="fis-satir">Zincir: <strong class="fis-kod">#${C.kacisHTML(zincirKisa)}</strong></span>
+              ${sunucuVeri && sunucuVeri.muhurZamanTR ? `<span class="fis-satir">🔏 Mühür: <strong>${C.kacisHTML(sunucuVeri.muhurZamanTR)}</strong></span>` : ''}
             </div>
             <p style="margin:0.8rem 0 0.4rem; font-size:var(--yazi-sm); color:var(--metin-ikincil);">Teslim fişi kodunu not al. Bu cihazı başkası kullanacaksa çıkış yap.</p>
             <button type="button" class="btn btn-birincil" id="btn-kiosk-bitis-cikis" style="min-width:180px;">Çıkış yap</button>
