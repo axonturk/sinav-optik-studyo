@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sınav Kağıdı Mührü Doğrulama — Sınav Stüdyosu</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #f3f5f9; color: #1f2430; }
+    main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
+    .kart { background: #fff; border: 1px solid #d9dde5; border-radius: 12px; padding: 22px; }
+    h1 { font-size: 22px; margin: 0 0 6px; color: #1e3a8a; }
+    p { line-height: 1.55; margin: 8px 0; }
+    .kucuk { font-size: 13px; color: #5b6270; }
+    label.dosya { display: block; margin: 16px 0; padding: 22px; border: 2px dashed #9fb3f5; border-radius: 10px; text-align: center; cursor: pointer; background: #f8faff; font-weight: 600; color: #2f5be7; }
+    input[type=file] { display: none; }
+    #sonuc { margin-top: 16px; border-radius: 10px; padding: 16px; display: none; }
+    #sonuc.gecerli { display: block; background: #eaf7ee; border: 2px solid #1f7a3c; }
+    #sonuc.gecersiz { display: block; background: #fdeeea; border: 2px solid #b5461c; }
+    #sonuc .buyuk { font-size: 20px; font-weight: 800; margin-bottom: 6px; }
+    .mono { font-family: Consolas, monospace; font-size: 13px; word-break: break-all; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+    td { padding: 4px 6px; vertical-align: top; border-bottom: 1px solid rgba(0,0,0,0.06); }
+    td:first-child { color: #5b6270; width: 38%; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="kart">
+    <h1>Sınav kağıdı mührü doğrulama</h1>
+    <p>Öğretmenin verdiği <b>Sınav Kağıdı ve Delil</b> JSON dosyasını seçin. Sistem dosyanın sunucuda üretildiğini ve sonradan değiştirilmediğini kontrol eder.</p>
+    <p class="kucuk">Dosyanın içeriği yalnız doğrulama için gönderilir, saklanmaz. Sonuç yalnız "geçerli" ya da "değiştirilmiş" der.</p>
+    <label class="dosya" for="dosya">📂 JSON dosyasını seçin</label>
+    <input type="file" id="dosya" accept=".json,application/json" />
+    <div id="sonuc" role="status" aria-live="polite"></div>
+  </div>
+</main>
+<script>
+  (function () {
+    const kutu = document.getElementById('sonuc');
+    const k = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function goster(gecerli, baslik, satirlar) {
+      kutu.className = gecerli ? 'gecerli' : 'gecersiz';
+      kutu.innerHTML = `<div class="buyuk">${gecerli ? '✅' : '❌'} ${k(baslik)}</div>` +
+        (satirlar.length ? `<table>${satirlar.map(([a, b]) => `<tr><td>${k(a)}</td><td>${k(b)}</td></tr>`).join('')}</table>` : '');
+    }
+    document.getElementById('dosya').addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      let veri;
+      try { veri = JSON.parse(await f.text()); } catch (_) { goster(false, 'Dosya okunamadı', [['Sebep', 'Bu bir JSON dosyası değil ya da bozuk.']]); return; }
+      try {
+        const y = await fetch('/api/delil-dogrula', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paket: veri.paket, muhur: veri.muhur }) });
+        const v = await y.json().catch(() => ({}));
+        const p = veri.paket || {};
+        const bilgi = [
+          ['Öğrenci', `${(p.ogrenci && p.ogrenci.ogrNo) || ''} ${(p.ogrenci && p.ogrenci.adSoyad) || ''}`.trim()],
+          ['Sınav', (p.sinav && (p.sinav.baslik || p.sinav.sinavId)) || ''],
+          ['Teslim fişi', (p.oturum && p.oturum.teslimKodu) || '—']
+        ];
+        if (v.gecerli) {
+          goster(true, 'Geçerli: belge değiştirilmemiş', bilgi.concat([
+            ['Teslim mührü saati', v.teslimZamanTR || 'Yok (eski oturum ya da teslim edilmemiş)'],
+            ['Paket mührü saati', v.paketZamanTR || '']
+          ]));
+        } else {
+          goster(false, 'Geçersiz: belge değiştirilmiş ya da bu sunucuda üretilmemiş', bilgi.concat([['Sebep', v.sebep || v.hata || 'Doğrulanamadı']]));
+        }
+      } catch (_) {
+        goster(false, 'Sunucuya ulaşılamadı', [['Sebep', 'İnternet bağlantınızı kontrol edip tekrar deneyin.']]);
+      }
+    });
+  })();
+</script>
+</body>
+</html>

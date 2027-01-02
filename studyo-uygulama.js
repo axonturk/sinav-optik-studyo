@@ -7994,6 +7994,7 @@
             <p style="margin-top:0.35rem;">Doğru: <strong>${yetkiliDogru} / ${ot.sorular.length}</strong> · Puan: <strong>${yetkiliPuan}</strong> · İhlal: <strong>${ot.ihlalSayisi}</strong></p>
             <div class="kiosk-bitis-fis">
               🛡️ Teslim Fişi: <strong>${C.kacisHTML(yetkiliFisKodu)}</strong> · Zincir: <strong>#${C.kacisHTML(zincirKisa)}</strong>
+              ${sunucuVeri && sunucuVeri.muhurZamanTR ? `<div style="margin-top:0.3rem;">🔏 Mühür: <strong>${C.kacisHTML(sunucuVeri.muhurZamanTR)}</strong></div>` : ''}
             </div>
             <p style="margin:0.8rem 0 0.4rem; font-size:var(--yazi-sm); color:var(--metin-ikincil);">Teslim fişi kodunu not al. Bu cihazı başkası kullanacaksa çıkış yap.</p>
             <button type="button" class="btn btn-birincil" id="btn-kiosk-bitis-cikis" style="min-width:180px;">Çıkış yap</button>
@@ -8268,6 +8269,88 @@
     return true;
   }
 
+  /* v61: Öğrencinin sınav kağıdı + delil paketi. Sunucu mühürlü JSON'u üretir; öğretmene hem JSON (doğrulama için)
+     hem okunur PDF/Word verilir. Tüm saatler sunucu saati, Türkiye saatiyle. */
+  function kagitDelilHtml(p, m, adres) {
+    const k = C.kacisHTML;
+    const o = p.oturum || {};
+    const s = p.sinav || {};
+    const og = p.ogrenci || {};
+    const tm = p.teslimMuhru;
+    const satir = (a, b) => `<tr><th style="text-align:left;width:34%;background:#f2f4f8;">${k(a)}</th><td>${b}</td></tr>`;
+    const sikYaz = (q) => (q.siklar || []).map((x) => {
+      const dogru = x.harf === q.ogrencininKagidindaDogru;
+      const secti = x.harf === q.verilen;
+      return `<div>${secti ? '●' : '○'} <b>${k(x.harf)})</b> ${k(x.metin)}${x.asilHarf ? ` <span style="color:#666;">[asıl ${k(x.asilHarf)}]</span>` : ''}${dogru ? ' ✔' : ''}</div>`;
+    }).join('');
+    const kagitSatirlari = (p.kagit || []).map((q) => `<tr>
+        <td style="text-align:center;">${q.sira}</td>
+        <td><div><b>${k(q.metin)}</b></div><div style="font-size:8.5pt;color:#555;">${k(q.tur)} · ${k(q.soruId)}</div>${sikYaz(q)}</td>
+        <td style="text-align:center;">${k(q.ogrencininKagidindaDogru || '—')}<br><span style="color:#666;font-size:8.5pt;">asıl: ${k(q.asilAnahtardaDogru || '—')}</span></td>
+        <td style="text-align:center;">${k(q.verilen || '—')}${q.verilenAsilHarf && q.verilenAsilHarf !== q.verilen ? `<br><span style="color:#666;font-size:8.5pt;">asıl: ${k(q.verilenAsilHarf)}</span>` : ''}</td>
+        <td style="text-align:center;font-weight:700;">${k(q.sonuc)}</td>
+        <td style="text-align:center;white-space:nowrap;">${k(q.cevapZamanTR || '—')}</td>
+      </tr>`).join('');
+    const ihlal = p.ihlaller || {};
+    const ihlalSatirlari = (ihlal.liste || []).map((x, i) => `<tr><td>${i + 1}</td><td>${k(x.zamanTR)}</td><td>${k(x.tur)}</td></tr>`).join('') || '<tr><td colspan="3">İhlal kaydı yok.</td></tr>';
+    const olaySatirlari = (p.olaylar || []).map((x) => `<tr><td style="white-space:nowrap;">${k(x.sunucuZamanTR)}</td><td>${k(x.olayTuru)}</td><td>${k(x.aciklama)}</td><td style="font-family:Consolas,monospace;font-size:7.5pt;word-break:break-all;">${k(String(x.olayHash).slice(0, 16))}…</td></tr>`).join('') || '<tr><td colspan="4">Olay kaydı yok.</td></tr>';
+    const muhurKutu = `<div style="border:2px solid #1e3a8a;border-radius:6px;padding:8px 10px;margin:10px 0;">
+        <div style="font-weight:700;font-size:11.5pt;color:#1e3a8a;margin-bottom:4px;">🔏 MÜHÜR</div>
+        <table>
+          ${satir('Teslim mührü saati', tm ? `<b>${k(tm.zamanTR)}</b>` : '—')}
+          ${satir('Teslim mührü durumu', k(p.teslimMuhruDurumu || ''))}
+          ${tm ? satir('Teslim parmak izi (SHA-256)', `<span style="font-family:Consolas,monospace;font-size:8pt;word-break:break-all;">${k(tm.ozet)}</span>`) : ''}
+          ${tm ? satir('Teslim sunucu imzası', `<span style="font-family:Consolas,monospace;font-size:8pt;word-break:break-all;">${k(tm.imza)}</span>`) : ''}
+          ${satir('Belge mührü saati', `<b>${k(m.zamanTR)}</b>`)}
+          ${satir('Belge parmak izi (SHA-256)', `<span style="font-family:Consolas,monospace;font-size:8pt;word-break:break-all;">${k(m.ozet)}</span>`)}
+          ${satir('Belge sunucu imzası', `<span style="font-family:Consolas,monospace;font-size:8pt;word-break:break-all;">${k(m.imza)}</span>`)}
+          ${satir('Yöntem', k(m.algoritma))}
+        </table>
+        <div style="font-size:9pt;margin-top:6px;">Doğrulama: bu belgeyle birlikte verilen <b>JSON dosyasını</b> <b>${k(adres)}</b> adresine yükleyin. Belgede ya da dosyada tek harf değişirse doğrulama "değiştirilmiş" der. Teslim fişi kodu (<b>${k(o.teslimKodu || '—')}</b>) teslim parmak izinin ilk 12 hanesidir; öğrencinin elindeki fiş bu kağıdı kanıtlar.</div>
+      </div>`;
+    return `<h1>Öğrenci Sınav Kağıdı ve Delil Paketi</h1>
+      <div style="font-size:9pt;color:#444;">${k(p.saatNotu || '')}</div>
+      <table>
+        ${satir('Öğrenci', `${k(og.ogrNo)} — ${k(og.adSoyad)}`)}
+        ${satir('Sınav', `${k(s.baslik || s.sinavId)} (${k(s.sinavId)})`)}
+        ${satir('Ders / tür', `${k(s.dersAd || '—')} · ${k(s.sinavTuru || '—')}`)}
+        ${satir('Sınav sürümü', k(s.sinavSurumId || '—'))}
+        ${satir('Başlama', k(o.baslamaTR || '—'))}
+        ${satir('Süre sonu', k(o.sureSonuTR || '—'))}
+        ${satir('Teslim', `${k(o.teslimTR || '—')} · ${k(o.durum || '')}${o.teslimSebebi ? ` (${k(({ ogrenci: 'öğrenci kendisi teslim etti', 'sure-doldu': 'süre doldu, sunucu teslim aldı', 'ihlal-siniri': 'ihlal sınırı doldu', otomatik: 'sunucu otomatik teslim aldı' })[o.teslimSebebi] || o.teslimSebebi)})` : ''}`)}
+        ${satir('Sonuç', `${o.dogruSayisi !== null && o.dogruSayisi !== undefined ? `${k(o.dogruSayisi)} / ${k(o.toplamSoru)} doğru · ` : ''}Puan: <b>${k(o.puan !== null && o.puan !== undefined ? o.puan : '—')}</b>`)}
+        ${satir('Teslim fişi', `<b>${k(o.teslimKodu || '—')}</b>`)}
+        ${satir('İhlal / yeniden bağlanma', `${k(ihlal.sayi || 0)} ihlal · ${k(o.yenidenBaglanma || 0)} yeniden bağlanma`)}
+        ${satir('Belge oluşturma', k(p.olusturmaTR || ''))}
+      </table>
+      ${muhurKutu}
+      <h2 style="font-size:12pt;margin:12px 0 4px;">Öğrencinin kağıdı (kendi gördüğü sırayla)</h2>
+      <div style="font-size:8.5pt;color:#444;">● öğrencinin seçtiği şık · ✔ öğrencinin kağıdındaki doğru şık · [asıl X] şıkkın ortak cevap anahtarındaki harfi</div>
+      <table><tr><th>Sıra</th><th>Soru ve öğrencinin gördüğü şıklar</th><th>Doğru</th><th>Verilen</th><th>Sonuç</th><th>Cevap saati</th></tr>${kagitSatirlari}</table>
+      <h2 style="font-size:12pt;margin:12px 0 4px;">İhlaller</h2>
+      <table><tr><th>#</th><th>Saat</th><th>Tür</th></tr>${ihlalSatirlari}</table>
+      <h2 style="font-size:12pt;margin:12px 0 4px;">Olay kaydı (zincirli)</h2>
+      <table><tr><th>Sunucu saati</th><th>Olay</th><th>Açıklama</th><th>Halka</th></tr>${olaySatirlari}</table>`;
+  }
+  async function indirOgrenciKagitDelil(ogrNo, sinavId) {
+    const hocaToken = sessionStorage.getItem('hoca_token') || sessionStorage.getItem('omr_hoca_token') || '';
+    if (!hocaToken) { window.alert('Önce öğretmen girişi yapın.'); return; }
+    let v;
+    try {
+      const y = await fetch(`/api/ogrenci-delil-paketi?ogrNo=${encodeURIComponent(ogrNo)}&sinavId=${encodeURIComponent(sinavId || '')}`, { headers: { Authorization: `Bearer ${hocaToken}` } });
+      v = await y.json().catch(() => ({}));
+      if (!y.ok || !v.paket || !v.muhur) { window.alert(v.hata || 'Sınav kağıdı alınamadı.'); return; }
+    } catch (_) { window.alert('Sunucuya ulaşılamadı.'); return; }
+    const taban = `${String(sinavId || v.paket.sinav.sinavId || 'SINAV').replace(/[^\w.-]+/g, '_')}_${String(ogrNo).replace(/[^\w.-]+/g, '_')}_Sinav_Kagidi_Delil`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ paket: v.paket, muhur: v.muhur }, null, 2)], { type: 'application/json;charset=utf-8' }));
+    a.download = `${taban}.json`;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    indirRaporSecmeli(`Sınav Kağıdı ve Delil — ${ogrNo}`, kagitDelilHtml(v.paket, v.muhur, v.dogrulamaAdresi || `${location.origin}/delil-dogrula`), taban);
+  }
+
   function guncelleOnlineOturumTablosu() {
     const tbody = document.getElementById('tablo-online-oturumlar');
     if (!tbody) return;
@@ -8288,6 +8371,7 @@
             <div style="display:flex; align-items:center; gap:0.35rem; justify-content:space-between; flex-wrap:wrap;">
               <strong>${o.puan}</strong>
               ${o.teslimFisKodu ? `<span class="mono" style="font-size:0.7rem; color:var(--metin-ikincil);">${C.kacisHTML(o.teslimFisKodu)}</span>` : ''}
+              <button type="button" class="btn btn-kucuk btn-birincil" data-indir-ogr-kagit="${C.kacisHTML(o.ogrNo)}" data-indir-sinav-id="${C.kacisHTML(o.sinavId || durum.onlineSinav.sinavId || '')}" title="Öğrencinin kendi sınav kağıdı (kendi sırası, gördüğü şıklar, cevap anahtarı, cevapları ve saatleri) — sunucu mühürlü PDF + doğrulama dosyası">📄 Kağıt + Delil</button>
               <button type="button" class="btn btn-kucuk" data-indir-ogr-delil="${C.kacisHTML(o.ogrNo)}" data-indir-sinav-id="${C.kacisHTML(o.sinavId || durum.onlineSinav.sinavId || '')}" title="Bu öğrencinin zaman damgalı ve mühürlü delil log raporunu indir (.txt)">📜 Delil İndir</button>
             </div>
           </td>
@@ -15051,6 +15135,8 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     const tabloOnlineOturumlarEl = document.getElementById('tablo-online-oturumlar');
     if (tabloOnlineOturumlarEl) {
       tabloOnlineOturumlarEl.addEventListener('click', async (e) => {
+        const btnKagit = e.target.closest('[data-indir-ogr-kagit]');
+        if (btnKagit) { await indirOgrenciKagitDelil(btnKagit.getAttribute('data-indir-ogr-kagit'), btnKagit.getAttribute('data-indir-sinav-id') || ''); return; }
         const btnOgrDelil = e.target.closest('[data-indir-ogr-delil]');
         if (!btnOgrDelil) return;
         const loglar = await delilLoglariTaze();

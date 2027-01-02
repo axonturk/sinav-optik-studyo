@@ -347,11 +347,15 @@ function teslimEtOgrenciOturumu(token, oturum, sebep = 'ogrenci') {
         });
         const toplamSoru = Math.max(1, sinavSorulari.length);
         const puan = Math.round((dogruSayisi / toplamSoru) * 100);
-        const teslimHash = Cekirdek.uretDelilLogHash(`${oturum.sinavId}|${oturum.ogrNo}|${puan}|${siraliCevaplar.join(',')}`, 'TESLIM-FIS').slice(0, 12);
-        const teslimKodu = `#TESLIM-${teslimHash}`;
+        void siraliCevaplar;
         oturum.puan = puan;
         oturum.dogruSayisi = dogruSayisi;
+        // Teslim mührü (v61, worker.js ile aynı)
+        const teslimMs = Date.now();
+        const teslimMuhurlu = Cekirdek.muhurleTeslim(delilMuhurSirri(), oturum, teslimMs);
+        const teslimKodu = teslimMuhurlu.teslimKodu;
         oturum.teslimKodu = teslimKodu;
+        oturum.teslimMuhru = teslimMuhurlu.muhur;
         // Öğretmen için ortak sıra + asıl şık harfi: her öğrencinin karışık sırası/şıkları ortak sınav sırasına çevrilir
         // (kopya ve soru analizi aynı soruyu aynı harfle karşılaştırsın)
         const kanonSira = new Map((sunucuDurumu.aktifSinav.sorular || []).map((q, i) => [String(q.id || `S-${i + 1}`), i]));
@@ -364,9 +368,14 @@ function teslimEtOgrenciOturumu(token, oturum, sebep = 'ogrenci') {
             const orj = (v) => (harita && v && harita[v]) ? harita[v] : v;
             return Object.assign({}, x, { soruNo: i + 1, verilen: orj(x.verilen), dogruCevap: orj(x.dogruCevap) });
           });
-        oturum.sonuc = { otomatikTeslim: sebep !== 'ogrenci', teslimSebebi: sebep, puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs: Date.now() };
+        oturum.sonuc = { otomatikTeslim: sebep !== 'ogrenci', teslimSebebi: sebep, puan, dogruSayisi, toplamSoru: sinavSorulari.length, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay: kanonla(dyDetay), testDetay: kanonla(testDetay), teslimKodu, teslimMs, muhurZamanTR: teslimMuhurlu.muhur.zamanTR };
         const manuelDegerlendirmeBekliyor = klasikDetay.length > 0;
   return { sinavSorulari, dogruSayisi, puan, dyDogru, dyYanlis, dyBos, testDogru, testYanlis, testBos, dyDetay, testDetay, klasikDetay, teslimKodu, manuelDegerlendirmeBekliyor };
+}
+
+/* Delil mührü anahtarı (worker.js ile aynı türetme) */
+function delilMuhurSirri() {
+  return `${sunucuDurumu.omrImzaSirri || ''}|DELIL-MUHUR-V1`;
 }
 
 function okuSinavIhlalKaydi(token) { return Object.assign({}, sinavIhlalKayitlari.get(String(token || '')) || {}); }
@@ -1340,8 +1349,14 @@ function istekIsleyici(req, res) {
           return gonderJson(res, 400, { hata: 'Geçersiz sınav tanım gövdesi.' });
         }
         const sinav = govde.sinav || govde;
-        const yeniSurumId = `SURUM-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+        // v61: aynı sınav + aynı sorular → sürüm korunur (worker.js ile aynı)
+        const yeniSinavId = String(sinav.sinavId || sinav.kod || 'SINAV-2026-GUZ').slice(0, 80);
+        const yeniSorular = Array.isArray(sinav.sorular) && sinav.sorular.length > 0 ? sinav.sorular : sunucuDurumu.aktifSinav.sorular;
+        const surumKarari = Cekirdek.belirleSinavSurumu(sunucuDurumu.aktifSinav, yeniSinavId, yeniSorular, `SURUM-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
+        const yeniSurumId = surumKarari.sinavSurumId;
         sunucuDurumu.aktifSinav = {
+          soruSetiOzeti: surumKarari.soruSetiOzeti,
+          oncekiSurumler: surumKarari.oncekiSurumler,
           sinavId: String(sinav.sinavId || sinav.kod || 'SINAV-2026-GUZ').slice(0, 80),
           sinavSurumId: yeniSurumId,
           baslik: String(sinav.baslik || 'Online Sınav').slice(0, 140),
@@ -1537,9 +1552,8 @@ function istekIsleyici(req, res) {
           // Giriş anında: aktif sınav zaten teslim edildiyse ekran "Sınava Başla" göstermesin (worker.js ile aynı)
           const a = sunucuDurumu.aktifSinav;
           if (a && a.sinavId) {
-            const surum = a.sinavSurumId || 'SURUM-BASLANGIC-1';
             const ot = Array.from(sunucuDurumu.aktifTokenlar.values()).find((o) => o && o.ogrNo === r.girisOgrNo && o.sinavId === a.sinavId &&
-              (o.sinavSurumId || 'SURUM-BASLANGIC-1') === surum && (o.bitti || Date.now() >= Number(o.bitisMs || Infinity)));
+              Cekirdek.surumKabulEdilirMi(a, o.sinavSurumId) && (o.bitti || Date.now() >= Number(o.bitisMs || Infinity)));
             if (ot) {
               const s = ot.sonuc || {};
               r.veri.tamamlananSinavlar = [{ sinavId: a.sinavId, teslimKodu: s.teslimKodu || ot.teslimKodu || '', puan: s.puan !== undefined ? s.puan : ot.puan, teslimMs: s.teslimMs || ot.teslimZamani || 0, sureDoldu: !ot.bitti }];
@@ -1625,7 +1639,7 @@ function istekIsleyici(req, res) {
           if (
             mevcutOt.ogrNo === ogr.ogrNo &&
             mevcutOt.sinavId === aktifSinavId &&
-            (mevcutOt.sinavSurumId || 'SURUM-BASLANGIC-1') === aktifSinavSurumId
+            Cekirdek.surumKabulEdilirMi(sunucuDurumu.aktifSinav, mevcutOt.sinavSurumId)
           ) {
             if (mevcutOt.bitti) {
               return gonderJson(res, 409, { hata: 'Bu sınav oturumu daha önce tamamlanmış ve teslim edilmiştir; tekrar başlatılamaz.' });
@@ -1750,12 +1764,11 @@ function istekIsleyici(req, res) {
         const token = cozHocaTokenIstekten(req, govde, urlNesne);
         const oturum = sunucuDurumu.aktifTokenlar.get(token);
         if (!oturum) return gonderJson(res, 401, { hata: 'Geçersiz veya süresi dolmuş oturum tokenı.' });
-        const aktifSurumId = (sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.sinavSurumId) || 'SURUM-BASLANGIC-1';
         if (
           !sunucuDurumu.aktifSinav ||
           !sunucuDurumu.aktifSinav.aktif ||
           oturum.sinavId !== sunucuDurumu.aktifSinav.sinavId ||
-          (oturum.sinavSurumId || 'SURUM-BASLANGIC-1') !== aktifSurumId
+          !Cekirdek.surumKabulEdilirMi(sunucuDurumu.aktifSinav, oturum.sinavSurumId)
         ) {
           return gonderJson(res, 403, { hata: 'Oturumunuz aktif sınav tanımıyla eşleşmiyor veya sınav kapatılmış.' });
         }
@@ -1815,11 +1828,10 @@ function istekIsleyici(req, res) {
         const token = cozHocaTokenIstekten(req, govde, urlNesne);
         const oturum = sunucuDurumu.aktifTokenlar.get(token);
         if (!oturum) return gonderJson(res, 401, { hata: 'Geçersiz veya süresi dolmuş oturum tokenı.' });
-        const aktifSurumId = (sunucuDurumu.aktifSinav && sunucuDurumu.aktifSinav.sinavSurumId) || 'SURUM-BASLANGIC-1';
         if (
           !sunucuDurumu.aktifSinav ||
           oturum.sinavId !== sunucuDurumu.aktifSinav.sinavId ||
-          (oturum.sinavSurumId || 'SURUM-BASLANGIC-1') !== aktifSurumId
+          !Cekirdek.surumKabulEdilirMi(sunucuDurumu.aktifSinav, oturum.sinavSurumId)
         ) {
           return gonderJson(res, 403, { hata: 'Oturumunuz aktif sınav tanımıyla eşleşmiyor.' });
         }
@@ -1855,6 +1867,7 @@ function istekIsleyici(req, res) {
           testDetay,
           klasikDetay,
           teslimKodu,
+          muhurZamanTR: (oturum.teslimMuhru && oturum.teslimMuhru.zamanTR) || '',
           manuelDegerlendirmeBekliyor
         });
       })
@@ -1887,6 +1900,36 @@ function istekIsleyici(req, res) {
     return gonderJson(res, 200, { aktif: true, kod: Cekirdek.uretDegisenSalonKodu(s0.salonSirri, simdi), kalanSn: 60 - Math.floor(simdi / 1000) % 60, baslik: s0.baslik || '' });
   }
 
+  /* v61: Öğrencinin sınav kağıdı + delil paketi (worker.js ile aynı sözleşme) */
+  if (req.method === 'GET' && yol === '/api/ogrenci-delil-paketi') {
+    const token = cozHocaTokenIstekten(req, null, urlNesne);
+    if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(res, 401, { hata: 'Öğretmen oturumu gerekli.' });
+    const ogrNo = String(urlNesne.searchParams.get('ogrNo') || '').trim().slice(0, 40);
+    const a = sunucuDurumu.aktifSinav || {};
+    const sinavId = String(urlNesne.searchParams.get('sinavId') || a.sinavId || '').trim().slice(0, 80);
+    if (!ogrNo || !sinavId) return gonderJson(res, 400, { hata: 'Öğrenci numarası ve sınav gerekli.' });
+    const liste = Array.from(sunucuDurumu.aktifTokenlar.entries()).filter(([tok, ot]) => ot && typeof ot === 'object' && !String(tok).startsWith('__') && ot.ogrNo === ogrNo && ot.sinavId === sinavId);
+    if (liste.length === 0) return gonderJson(res, 404, { hata: 'Bu öğrencinin bu sınavda oturumu bulunamadı.' });
+    liste.sort((x, y) => (Number(y[1].baslamaMs) || 0) - (Number(x[1].baslamaMs) || 0));
+    const [otToken, otHam] = liste[0];
+    const ot = JSON.parse(JSON.stringify(otHam));
+    const olaylar = sunucuDurumu.kioskDelilLoglari.filter((l) => l.sinavId === sinavId && String(l.ogrNo || '') === ogrNo);
+    const simdi = Date.now();
+    const paket = Cekirdek.uretOgrenciDelilPaketi({ oturum: ot, sinav: a.sinavId === sinavId ? a : { sinavId }, ihlalKaydi: okuSinavIhlalKaydi(otToken), olaylar, sir: delilMuhurSirri(), olusturmaMs: simdi });
+    paket.digerOturumSayisi = liste.length - 1;
+    const muhur = Cekirdek.uretMuhur(delilMuhurSirri(), 'DELIL-PAKETI', paket, simdi);
+    return gonderJson(res, 200, { basarili: true, paket, muhur, dogrulamaAdresi: `http://${req.headers.host || 'localhost'}/delil-dogrula` });
+  }
+  if (req.method === 'POST' && yol === '/api/delil-dogrula') {
+    okuJsonGovde(req, 4 * 1024 * 1024)
+      .then((govde) => {
+        if (!govde || typeof govde.paket !== 'object' || typeof govde.muhur !== 'object') return gonderJson(res, 400, { hata: 'Dosyada "paket" ve "muhur" bölümleri bulunamadı.' });
+        return gonderJson(res, 200, Cekirdek.dogrulaOgrenciDelilPaketi(delilMuhurSirri(), govde.paket, govde.muhur));
+      })
+      .catch(() => gonderJson(res, 400, { gecerli: false, sebep: 'Dosya okunamadı ya da bozuk.' }));
+    return;
+  }
+
   if (req.method === 'GET' && yol === '/api/online-sonuclar') {
     const token = cozHocaTokenIstekten(req, null, urlNesne);
     if (!token || !sunucuDurumu.aktifHocaTokenlar.has(token)) return gonderJson(res, 401, { hata: 'Öğretmen oturumu gerekli.' });
@@ -1894,7 +1937,7 @@ function istekIsleyici(req, res) {
     const simdi = Date.now();
     const liste = [];
     for (const [tok, ot] of sunucuDurumu.aktifTokenlar.entries()) {
-      if (!ot || ot.sinavId !== s0.sinavId || (ot.sinavSurumId || 'SURUM-BASLANGIC-1') !== (s0.sinavSurumId || 'SURUM-BASLANGIC-1')) continue;
+      if (!ot || ot.sinavId !== s0.sinavId || !Cekirdek.surumKabulEdilirMi(s0, ot.sinavSurumId)) continue;
       if (!ot.bitti && simdi > Number(ot.bitisMs) + OTO_TESLIM_PAYI_MS) {
         try { teslimEtOgrenciOturumu(tok, ot, 'sure-doldu'); } catch (_) {}
       }
