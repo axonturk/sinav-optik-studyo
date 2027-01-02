@@ -7052,7 +7052,11 @@
           : null;
         const seciliMi = varsayilanSecili && varsayilanSecili.sinavId === s.sinavId;
 
-        let durumRozetHtml = `<span class="rozet ${aktifMi ? 'rozet-yesil' : 'rozet-sari'}">${aktifMi ? '🟢 Aktif — Sınava Girilebilir' : '⏳ Planlandı'}</span>`;
+        const basMsOgr = hpTanimMs(s.baslangic);
+        const henuzBaslamadi = aktifMi && Number.isFinite(basMsOgr) && basMsOgr > Date.now();
+        let durumRozetHtml = henuzBaslamadi
+          ? `<span class="rozet rozet-sari">⏰ Başlangıç: ${C.kacisHTML(hpTarihTR(hpTrParca(basMsOgr).tarih))} ${C.kacisHTML(hpTrParca(basMsOgr).saat)}</span>`
+          : `<span class="rozet ${aktifMi ? 'rozet-yesil' : 'rozet-sari'}">${aktifMi ? '🟢 Aktif — Sınava Girilebilir' : '⏳ Planlandı'}</span>`;
         const yerelTamam = kioskTamamlanmaBilgisi(ogrNo, s.sinavId);
         if (yerelTamam) {
           durumRozetHtml = `<span class="rozet rozet-mavi">✅ Teslim edildi${yerelTamam.puan !== undefined ? ` (Puan: ${C.kacisHTML(yerelTamam.puan)})` : ''}${yerelTamam.fis ? ` · Fiş: <span style="white-space:nowrap;">${C.kacisHTML(yerelTamam.fis)}</span>` : ''}</span>`;
@@ -8256,6 +8260,7 @@
     });
     __onlineSonucKopyaCiftleri = Array.isArray(v.kopyaCiftleri) ? v.kopyaCiftleri : [];
     guncelleOnlineOturumTablosu();
+    guncelleHizliSinavPaneli();
     // Delil kayıtları en çok 30 sn'de bir çekilir (ekran 10 sn'de bir yenilenir; kayıt listesi büyük olabilir)
     if (Date.now() - __sonDelilLogCekmeMs > 30000) {
       __sonDelilLogCekmeMs = Date.now();
@@ -8381,6 +8386,211 @@
       .join('');
   }
 
+  /* ── Hızlı Sınav Paneli: bilgisayarda hazırlanmış sınavı tek kartta başlat / saat kur / durdur.
+     Sorular değiştirilmez (aynı sınav kodu + aynı banka = aynı soru seti ve sürüm). Durum her zaman
+     SUNUCUDAN okunur; bu cihazdaki eski "aktif" kaydı yanıltmasın. Saatler Türkiye saatidir. ── */
+  function hpIki(n) { return String(n).padStart(2, '0'); }
+  function hpTrParca(ms) { const d = new Date(ms + 3 * 3600000); return { tarih: `${d.getUTCFullYear()}-${hpIki(d.getUTCMonth() + 1)}-${hpIki(d.getUTCDate())}`, saat: `${hpIki(d.getUTCHours())}:${hpIki(d.getUTCMinutes())}` }; }
+  function hpTrYerel(ms) { const p = hpTrParca(ms); return `${p.tarih}T${p.saat}`; }
+  function hpTanimMs(deger) {
+    let s = String(deger || '').trim();
+    if (!s) return NaN;
+    if (/(Z|[+-]\d\d:?\d\d)$/i.test(s)) return Date.parse(s);
+    if (/^\d{4}-\d\d-\d\d$/.test(s)) s += 'T00:00';
+    if (/T\d\d:\d\d$/.test(s)) s += ':00';
+    return Date.parse(`${s}+03:00`);
+  }
+  function hpTarihTR(tarih) { const [y, a, g] = String(tarih).split('-'); return `${g}.${a}.${y}`; }
+  var hpSunucu = null; // var: panel, tanımdan önce çağrılsa da TDZ hatası vermesin
+  var hpSonCekMs = 0;
+  var hpIslemde = false;
+  function hpMod() { const r = document.querySelector('input[name="hp-mod"]:checked'); return r ? r.value : 'simdi'; }
+  function hpDeger(id) { const e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; }
+  function hpMesaj(metin, tur) {
+    const m = document.getElementById('hp-mesaj');
+    if (!m) return;
+    m.textContent = metin || '';
+    m.className = `hp-mesaj${tur ? ` ${tur}` : ''}`;
+  }
+  function hpSecili() {
+    const sel = document.getElementById('hp-sinav-sec');
+    const id = sel ? sel.value : '';
+    return (durum.onlineSinavListesi || []).find((x) => x && x.sinavId === id) || null;
+  }
+  async function hpSunucuDurumuCek(zorla = false) {
+    if (!(location.protocol === 'http:' || location.protocol === 'https:')) return;
+    if (!zorla && Date.now() - hpSonCekMs < 8000) return;
+    hpSonCekMs = Date.now();
+    try {
+      const y = await fetch('/api/online-sinav-durum', { cache: 'no-store' });
+      if (y.ok) hpSunucu = await y.json();
+    } catch (_) {}
+    guncelleHizliSinavPaneli();
+  }
+  function hpSaatVarsayilan(s) {
+    const t = document.getElementById('hp-tarih');
+    if (!t || t.value) return;
+    const simdi = Date.now();
+    const onceki = s ? hpTanimMs(s.baslangic) : NaN;
+    const basMs = Number.isFinite(onceki) && onceki > simdi ? onceki : Math.ceil((simdi + 5 * 60000) / (15 * 60000)) * 15 * 60000;
+    const sure = Math.max(5, Number(s && s.sureDk) || 40);
+    const bitOnceki = s ? hpTanimMs(s.bitis) : NaN;
+    const bitMs = Number.isFinite(bitOnceki) && bitOnceki > basMs ? bitOnceki : basMs + sure * 60000;
+    t.value = hpTrParca(basMs).tarih;
+    document.getElementById('hp-bas-saat').value = hpTrParca(basMs).saat;
+    document.getElementById('hp-bit-saat').value = hpTrParca(bitMs).saat;
+  }
+  function guncelleHizliSinavPaneli() {
+    const kart = document.getElementById('hizli-sinav-paneli');
+    const sel = document.getElementById('hp-sinav-sec');
+    if (!kart || !sel) return;
+    const k = C.kacisHTML;
+    const liste = (durum.onlineSinavListesi || []).filter(Boolean);
+    const sunucuAcik = Boolean(hpSunucu && hpSunucu.aktif);
+    const sunucuId = hpSunucu ? hpSunucu.sinavId : '';
+    const imza = liste.map((x) => `${x.sinavId}|${x.baslik}`).join(';');
+    if (sel.dataset.imza !== imza) {
+      const onceki = sel.value;
+      sel.innerHTML = liste.length
+        ? liste.map((x) => `<option value="${k(x.sinavId)}">${k(x.baslik || x.sinavId)} · ${k(x.sinavId)}</option>`).join('')
+        : '<option value="">Önce bilgisayarda bir online sınav tanımlayın</option>';
+      sel.dataset.imza = imza;
+      if (onceki && liste.some((x) => x.sinavId === onceki)) sel.value = onceki;
+    }
+    if (!sel.dataset.kullaniciSecti) {
+      const varsayilan = (sunucuAcik && liste.find((x) => x.sinavId === sunucuId)) || (durum.onlineSinav && liste.find((x) => x.sinavId === durum.onlineSinav.sinavId)) || liste[0];
+      if (varsayilan) sel.value = varsayilan.sinavId;
+    }
+    const s = hpSecili();
+    const rozet = document.getElementById('hp-sunucu-rozet');
+    if (!hpSunucu) { rozet.className = 'rozet rozet-sari'; rozet.textContent = 'Sunucu durumu alınıyor…'; }
+    else if (sunucuAcik) {
+      const basMs = hpTanimMs(hpSunucu.baslangic);
+      const ileride = Number.isFinite(basMs) && basMs > Date.now();
+      rozet.className = `rozet ${ileride ? 'rozet-sari' : 'rozet-yesil'}`;
+      rozet.textContent = ileride ? `⏰ Kurulu · başlangıç ${hpTrParca(basMs).saat}` : '🟢 Sınav açık';
+    } else { rozet.className = 'rozet'; rozet.textContent = '⏸ Açık sınav yok'; }
+    const buAcik = Boolean(s && sunucuAcik && sunucuId === s.sinavId);
+    const baskaAcik = Boolean(s && sunucuAcik && sunucuId !== s.sinavId);
+    const bilgi = document.getElementById('hp-sinav-bilgi');
+    if (s) {
+      const ders = (durum.dersler || []).find((d) => d.id === s.dersId);
+      const toplam = (Number(s.dySayisi) || 0) + (Number(s.testSayisi) || 0) + (Number(s.klasikSayisi) || 0);
+      let satir = `${ders ? `${k([ders.kod, ders.ad].filter(Boolean).join(' — '))} · ` : ''}${k(s.sinavTuru || '')} · ${toplam} soru · ${Math.max(5, Number(s.sureDk) || 40)} dk · ihlal sınırı: ${Number(s.maksIhlal) ? k(s.maksIhlal) : 'yok (yalnız kayıt)'}`;
+      if (buAcik) {
+        const b = hpTanimMs(hpSunucu.baslangic);
+        const e = hpTanimMs(hpSunucu.bitis);
+        if (Number.isFinite(b) && Number.isFinite(e)) satir += `<br>Giriş aralığı: <b>${k(hpTarihTR(hpTrParca(b).tarih))} ${k(hpTrParca(b).saat)}–${k(hpTrParca(e).saat)}</b> (Türkiye saati)`;
+      }
+      if (baskaAcik) satir += `<br><b style="color:var(--tehlike);">Şu an "${k(hpSunucu.baslik || sunucuId)}" açık.</b> Bu sınavı başlatırsanız o sınav kapanır.`;
+      bilgi.innerHTML = satir;
+    } else bilgi.textContent = '';
+    const btn = document.getElementById('hp-ana-dugme');
+    btn.disabled = !s || hpIslemde;
+    btn.dataset.eylem = buAcik ? 'durdur' : 'baslat';
+    if (buAcik) { btn.className = 'btn btn-tehlike hp-ana-dugme'; btn.textContent = '⏸ Sınavı durdur'; }
+    else { btn.className = 'btn btn-birincil hp-ana-dugme'; btn.textContent = hpMod() === 'saatli' ? '⏰ Saati kur ve aç' : '▶️ Şimdi başlat'; }
+    if (hpIslemde) btn.textContent = '⏳ Sunucuya gönderiliyor…';
+    document.querySelectorAll('input[name="hp-mod"]').forEach((r) => { r.disabled = buAcik; });
+    const saatAlani = document.getElementById('hp-saat-alani');
+    saatAlani.hidden = buAcik || hpMod() !== 'saatli';
+    if (!saatAlani.hidden) hpSaatVarsayilan(s);
+    const ots = (s && durum.onlineSinav && durum.onlineSinav.sinavId === s.sinavId && Array.isArray(durum.onlineSinav.oturumlar))
+      ? durum.onlineSinav.oturumlar.filter((o) => o && o.sunucudan && (o.sinavId || s.sinavId) === s.sinavId) : [];
+    document.getElementById('hp-canli').hidden = !buAcik && ots.length === 0;
+    document.getElementById('hp-sayi-sinavda').textContent = String(ots.filter((o) => !o.teslim).length);
+    document.getElementById('hp-sayi-teslim').textContent = String(ots.filter((o) => o.teslim).length);
+    document.getElementById('hp-sayi-ihlal').textContent = String(ots.filter((o) => Number(o.ihlalSayisi) > 0).length);
+  }
+  async function hpCalistir(is, basariMetni, beklenenAcik, sinavId) {
+    hpIslemde = true;
+    hpMesaj('');
+    guncelleHizliSinavPaneli();
+    try {
+      await is();
+      await hpSunucuDurumuCek(true);
+      const acik = Boolean(hpSunucu && hpSunucu.aktif && hpSunucu.sinavId === sinavId);
+      if (acik === beklenenAcik) hpMesaj(basariMetni, 'tamam');
+      else hpMesaj('⚠️ Sunucu bu işlemi onaylamadı. İnternet bağlantınızı kontrol edip yeniden deneyin.', 'hata');
+    } catch (e) {
+      hpMesaj(`⚠️ ${e && e.message ? e.message : 'İşlem tamamlanamadı.'}`, 'hata');
+    } finally {
+      hpIslemde = false;
+      guncelleHizliSinavPaneli();
+    }
+  }
+  async function hizliPanelEylem() {
+    const s = hpSecili();
+    if (!s || hpIslemde) return;
+    const ad = s.baslik || s.sinavId;
+    if (document.getElementById('hp-ana-dugme').dataset.eylem === 'durdur') {
+      if (!window.confirm(`"${ad}" durdurulsun mu?\n\nÖğrenciler yeni cevap veremez; kaydettikleri cevaplar korunur. Aynı sınavı yeniden başlatırsanız kaldıkları yerden devam ederler.`)) return;
+      await hpCalistir(async () => {
+        (durum.onlineSinavListesi || []).forEach((x) => { if (x && x.sinavId === s.sinavId) x.aktif = false; });
+        if (durum.onlineSinav && durum.onlineSinav.sinavId === s.sinavId) durum.onlineSinav.aktif = false;
+        else durum.onlineSinav = { ...s, aktif: false };
+        verileriKaydet();
+        await senkronizeOnlineSinavSunucu(durum.onlineSinav);
+        guncelleOnlineSinavSekmesiUI();
+      }, '⏸ Sınav durduruldu. Kaydedilmiş cevaplar korunuyor.', false, s.sinavId);
+      return;
+    }
+    if (onlineDersSoruSayisi(s) === 0) { gosterOnlineSoruYokUyarisi(); hpMesaj('⚠️ Bu sınavın dersinde soru yok. Önce bilgisayarda soruları ekleyin.', 'hata'); return; }
+    const simdi = Date.now();
+    const sure = Math.max(5, Number(s.sureDk) || 40);
+    let bas;
+    let bit;
+    let zamanMetni;
+    if (hpMod() === 'saatli') {
+      const t = hpDeger('hp-tarih');
+      const b = hpDeger('hp-bas-saat');
+      const e = hpDeger('hp-bit-saat');
+      const basMs = hpTanimMs(`${t}T${b}`);
+      const bitMs = hpTanimMs(`${t}T${e}`);
+      if (!t || !b || !e || !Number.isFinite(basMs) || !Number.isFinite(bitMs)) { hpMesaj('⚠️ Tarih, başlangıç ve bitiş saatini seçin.', 'hata'); return; }
+      if (bitMs <= basMs) { hpMesaj('⚠️ Bitiş saati başlangıç saatinden sonra olmalı.', 'hata'); return; }
+      if (bitMs <= simdi + 60000) { hpMesaj('⚠️ Bitiş saati geçmiş. İleri bir saat seçin.', 'hata'); return; }
+      bas = `${t}T${b}`;
+      bit = `${t}T${e}`;
+      zamanMetni = `${hpTarihTR(t)} ${b}–${e} (Türkiye saati)`;
+    } else {
+      bas = hpTrYerel(simdi - 60000);
+      const bitMs = simdi + Math.max(60, sure) * 60000;
+      bit = hpTrYerel(bitMs);
+      zamanMetni = `şimdi açılır, ${hpTrParca(bitMs).saat}'e kadar girilebilir (Türkiye saati)`;
+    }
+    const toplam = (Number(s.dySayisi) || 0) + (Number(s.testSayisi) || 0) + (Number(s.klasikSayisi) || 0);
+    const baska = hpSunucu && hpSunucu.aktif && hpSunucu.sinavId !== s.sinavId ? `\n\nŞu an açık olan "${hpSunucu.baslik || hpSunucu.sinavId}" kapanacak.` : '';
+    if (!window.confirm(`"${ad}" başlatılsın mı?\n\nGiriş: ${zamanMetni}\nSüre: ${sure} dk · ${toplam} soru${baska}`)) return;
+    await hpCalistir(async () => {
+      const liste = durum.onlineSinavListesi || [];
+      liste.forEach((x) => { if (x) x.aktif = false; });
+      const idx = liste.findIndex((x) => x && x.sinavId === s.sinavId);
+      const kayit = { ...liste[idx], baslangic: bas, bitis: bit, aktif: true };
+      if (!Array.isArray(kayit.oturumlar)) kayit.oturumlar = [];
+      liste[idx] = kayit;
+      durum.onlineSinav = { ...kayit };
+      verileriKaydet();
+      await senkronizeOnlineSinavSunucu(durum.onlineSinav);
+      guncelleOnlineSinavSekmesiUI();
+    }, hpMod() === 'saatli' ? `⏰ Kuruldu: ${zamanMetni}.` : '▶️ Sınav açıldı. Öğrenciler şimdi girebilir.', true, s.sinavId);
+  }
+  function kurHizliSinavPaneli() {
+    const sel = document.getElementById('hp-sinav-sec');
+    if (!sel) return;
+    sel.addEventListener('change', () => {
+      sel.dataset.kullaniciSecti = '1';
+      const t = document.getElementById('hp-tarih');
+      if (t) t.value = '';
+      hpMesaj('');
+      guncelleHizliSinavPaneli();
+    });
+    document.querySelectorAll('input[name="hp-mod"]').forEach((r) => r.addEventListener('change', () => { hpMesaj(''); guncelleHizliSinavPaneli(); }));
+    document.getElementById('hp-ana-dugme').addEventListener('click', hizliPanelEylem);
+    guncelleHizliSinavPaneli();
+    hpSunucuDurumuCek(true);
+  }
+
   function guncelleOnlineSinavSekmesiUI() {
     const liste = Array.isArray(durum.onlineSinavListesi) ? durum.onlineSinavListesi : [];
     const rozetSayi = document.getElementById('rozet-tanimli-online-sayisi');
@@ -8460,6 +8670,7 @@
     guncelleOnlineOturumTablosu();
     guncelleDelilLogPaneliUI();
     guncelleKioskOgrenciSinavListesiUI();
+    guncelleHizliSinavPaneli();
   }
 
   /* Tüm sınavlar silindiğinde formun dayanacağı boş tanım */
@@ -10197,7 +10408,7 @@
             durum.onlineSinavListesi.unshift(Object.assign({}, durum.onlineSinav));
           } else {
             durum.onlineSinavListesi.forEach((s) => {
-              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, sureDk: Number(v.sureDk) || s.sureDk, ...(Number(v.soruSayisi) > 0 ? { soruSayisiSunucu: Number(v.soruSayisi) } : {}), ...(v.dersAd ? { dersAdSunucu: String(v.dersAd) } : {}), ...(v.tamEkranZorunlu !== undefined ? { tamEkranZorunlu: v.tamEkranZorunlu !== false } : {}), ...(v.maksIhlal !== undefined ? { maksIhlal: Number(v.maksIhlal) || 0 } : {}) });
+              if (s && s.sinavId === v.sinavId) Object.assign(s, { aktif: true, baslik: v.baslik || s.baslik, ...(v.baslangic ? { baslangic: v.baslangic } : {}), ...(v.bitis ? { bitis: v.bitis } : {}), sureDk: Number(v.sureDk) || s.sureDk, ...(Number(v.soruSayisi) > 0 ? { soruSayisiSunucu: Number(v.soruSayisi) } : {}), ...(v.dersAd ? { dersAdSunucu: String(v.dersAd) } : {}), ...(v.tamEkranZorunlu !== undefined ? { tamEkranZorunlu: v.tamEkranZorunlu !== false } : {}), ...(v.maksIhlal !== undefined ? { maksIhlal: Number(v.maksIhlal) || 0 } : {}) });
             });
           }
           guncelleKioskOgrenciSinavListesiUI();
@@ -14572,9 +14783,10 @@ Soruları Soru Arşivi'ne taşınır; hemen ardından "Geri Al" ile geri getireb
     // Online Sınav ekranı açıkken öğrenci oturumları 10 sn'de bir sunucudan yenilenir
     setInterval(() => {
       const panel = document.getElementById('sekme-online');
-      if (panel && panel.classList.contains('aktif') && !document.hidden) cekOnlineSonuclariSunucudan();
+      if (panel && panel.classList.contains('aktif') && !document.hidden) { cekOnlineSonuclariSunucudan(); hpSunucuDurumuCek(); }
     }, 10000);
-    document.querySelectorAll('.sekme-btn[data-sekme="sekme-online"]').forEach((b) => b.addEventListener('click', () => { cekOnlineSonuclariSunucudan(); }));
+    kurHizliSinavPaneli();
+    document.querySelectorAll('.sekme-btn[data-sekme="sekme-online"]').forEach((b) => b.addEventListener('click', () => { cekOnlineSonuclariSunucudan(); hpSunucuDurumuCek(true); }));
     const btnOnlineSonucAktar = document.getElementById('btn-online-sonuc-aktar');
     if (btnOnlineSonucAktar) {
       btnOnlineSonucAktar.addEventListener('click', async () => {
